@@ -9,11 +9,13 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GenerateResponse | null>(null);
+  const [request, setRequest] = useState<GenerateRequest | null>(null);
 
   async function handleSubmit(payload: GenerateRequest) {
     setLoading(true);
     setError(null);
     setData(null);
+    setRequest(payload);
     try {
       const res = await postGenerate(payload);
       setData(res);
@@ -26,6 +28,7 @@ export default function App() {
 
   function reset() {
     setData(null);
+    setRequest(null);
     setError(null);
   }
 
@@ -44,7 +47,7 @@ export default function App() {
         )}
         {loading && <Loading />}
         {data && !loading && (
-          <ResultView data={data} onReset={reset} />
+          <ResultView data={data} request={request} onReset={reset} />
         )}
       </main>
     </div>

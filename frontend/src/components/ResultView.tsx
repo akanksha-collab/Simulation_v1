@@ -1,14 +1,18 @@
 import { useState } from "react";
-import type { GenerateResponse } from "../types";
+import type { GenerateRequest, GenerateResponse } from "../types";
 import { ResearchPanel } from "./ResearchPanel";
 import { ArchetypesPanel } from "./ArchetypesPanel";
 import { PersonasPanel } from "./PersonasPanel";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { SimulationPanel } from "./SimulationPanel";
 import { ReportPanel } from "./ReportPanel";
+import { InputPanel } from "./InputPanel";
+import { downloadReportPdf } from "../pdf";
+import { summarizeSteps, fmtUsd, fmtSecs } from "../steps";
 
 type Tab =
   | "report"
+  | "input"
   | "research"
   | "archetypes"
   | "personas"
@@ -17,10 +21,11 @@ type Tab =
 
 interface Props {
   data: GenerateResponse;
+  request?: GenerateRequest | null;
   onReset: () => void;
 }
 
-export function ResultView({ data, onReset }: Props) {
+export function ResultView({ data, request, onReset }: Props) {
   const { result, meta, simulation, simulationError, report, reportError } = data;
   // The report is the headline deliverable — default to it when present.
   const [tab, setTab] = useState<Tab>(report ? "report" : "personas");
@@ -28,6 +33,7 @@ export function ResultView({ data, onReset }: Props) {
   const simCount = simulation?.result.responses.length;
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "report", label: "Report" },
+    { id: "input", label: "Input" },
     { id: "research", label: "Research" },
     { id: "archetypes", label: "Archetypes", count: result.personaArchetypes.length },
     { id: "personas", label: "Personas", count: result.personas.length },
@@ -35,17 +41,7 @@ export function ResultView({ data, onReset }: Props) {
     { id: "simulation", label: "Simulation", count: simCount },
   ];
 
-  function download() {
-    const blob = new Blob([JSON.stringify(result, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "persona-research.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+  const { steps, totalCostUsd, totalElapsedMs } = summarizeSteps(data);
 
   return (
     <div className="result">
@@ -58,11 +54,26 @@ export function ResultView({ data, onReset }: Props) {
             prompt: {meta.promptSource}
           </span>
           <span className="pill">{meta.searches} web searches</span>
-          <span className="pill">~${meta.costUsd.toFixed(2)}</span>
-          <span className="pill">{(meta.elapsedMs / 1000).toFixed(0)}s</span>
+          {steps.map((s) => (
+            <span key={s.key} className="pill" title={s.label}>
+              {s.label.split(" ")[0]}:{" "}
+              {s.present ? `${fmtUsd(s.costUsd)} · ${fmtSecs(s.elapsedMs)}` : "—"}
+            </span>
+          ))}
+          <span className="pill pill-langfuse">
+            Total: {fmtUsd(totalCostUsd)} · {fmtSecs(totalElapsedMs)}
+          </span>
         </div>
-        <button className="btn btn-primary" onClick={download}>
-          Download JSON
+        <button
+          className="btn btn-primary"
+          onClick={() => {
+            downloadReportPdf(data, request).catch((err) => {
+              console.error("PDF download failed", err);
+              alert("Sorry, the PDF could not be generated. Please try again.");
+            });
+          }}
+        >
+          Download PDF
         </button>
       </div>
 
@@ -85,6 +96,7 @@ export function ResultView({ data, onReset }: Props) {
         {tab === "report" && (
           <ReportPanel report={report} error={reportError} />
         )}
+        {tab === "input" && <InputPanel request={request} />}
         {tab === "research" && (
           <ResearchPanel summary={result.researchSummary} confidence={result.confidence} />
         )}
