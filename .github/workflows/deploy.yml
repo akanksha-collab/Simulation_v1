@@ -1,8 +1,10 @@
 name: deploy
 
 on:
+  # main is intentionally excluded so it never auto-deploys to prod.
+  # Add it back (or trigger prod manually) when prod is ready to go live.
   push:
-    branches: [dev, stage, main]
+    branches: [dev, stage]
 
 permissions:
   id-token: write          # OIDC to AWS (no stored keys)
