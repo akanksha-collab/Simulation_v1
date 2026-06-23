@@ -26,6 +26,11 @@ RUN pnpm --filter @simulation/api deploy --prod --legacy /app
 # runtime — small, non-root
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
+# Refresh Debian packages so the image ships current security patches; the CI
+# Trivy gate fails the build on any HIGH/CRITICAL OS-package CVE.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=deploy --chown=node:node /app ./
 USER node

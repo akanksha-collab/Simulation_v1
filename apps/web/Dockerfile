@@ -22,6 +22,13 @@ RUN pnpm --filter @simulation/web build
 # /etc/nginx/templates/*.template at startup; the filter limits substitution to
 # our two vars so nginx's own $variables are left intact.
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+# Refresh Alpine packages so the image ships current security patches. The base
+# tag lags behind Alpine 3.21's patched libssl/libpng/libxml2/zlib/etc., and the
+# CI Trivy gate fails the build on any HIGH/CRITICAL OS-package CVE. Runs as root
+# (apk needs it), then drops back to the non-root nginx uid the base image uses.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 ENV NGINX_ENVSUBST_FILTER="^(PORT|API_UPSTREAM)$"
 # Defaults; the box overrides these from the dev/simulation/web secret + injected PORT.
 ENV PORT=8080
