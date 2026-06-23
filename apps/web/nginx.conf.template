@@ -1,0 +1,41 @@
+# Rendered by the nginx image's envsubst at startup. Only ${PORT} and
+# ${API_UPSTREAM} are substituted (NGINX_ENVSUBST_FILTER); $-prefixed nginx
+# variables below are left untouched.
+server {
+    listen       ${PORT};
+    server_name  _;
+
+    root   /usr/share/nginx/html;
+    index  index.html;
+
+    # Generation runs are long; allow generous upstream timeouts.
+    proxy_connect_timeout 75s;
+    proxy_send_timeout    600s;
+    proxy_read_timeout    600s;
+
+    # Container health probe (used by HEALTHCHECK / the box's curl check).
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # API calls are proxied to the backend deployable. $API_UPSTREAM is the
+    # backend origin (e.g. https://simulation-api.hiddenhighlights.com in prod,
+    # http://api:8787 in local compose). proxy_pass without a path preserves the
+    # full /api/... URI.
+    location /api/ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host              $proxy_host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # SPA fallback — serve index.html for client-side routes.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

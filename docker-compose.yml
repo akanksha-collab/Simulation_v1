@@ -1,0 +1,44 @@
+# Local dev stack — builds the SAME images the Perssonify CI engine builds
+# (build context = repo root, per-app Dockerfile). Env/secrets are injected at
+# runtime; nothing is baked into the images.
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    expose:
+      - "27017"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    # Secrets / config come from apps/api/.env (ANTHROPIC_API_KEY, GROQ_API_KEY,
+    # LANGFUSE_*, etc.). `environment` overrides the values that differ in-network.
+    env_file:
+      - ./apps/api/.env
+    environment:
+      PORT: "8787"
+      MONGODB_URI: "mongodb://mongo:27017"
+    depends_on:
+      - mongo
+    expose:
+      - "8787"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      API_UPSTREAM: "http://api:8787"   # web nginx proxies /api -> the api service
+    depends_on:
+      - api
+    ports:
+      - "8080:8080"
+
+volumes:
+  mongo-data:

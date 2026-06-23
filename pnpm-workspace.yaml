@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+
+# pnpm build-script allowlist. esbuild links its platform binary for the Vite
+# build, so it must be allowed; core-js (funding banner) and protobufjs
+# (transitive via OTEL/Langfuse) don't need their scripts.
+allowBuilds:
+  esbuild: true
+  core-js: false
+  protobufjs: false

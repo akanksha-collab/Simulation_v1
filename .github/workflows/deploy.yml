@@ -1,0 +1,15 @@
+name: deploy
+
+on:
+  push:
+    branches: [dev, stage, main]
+
+permissions:
+  id-token: write          # OIDC to AWS (no stored keys)
+  contents: read
+  security-events: write   # Trivy SARIF
+
+jobs:
+  ci:
+    uses: Perssonify/infrastructure/.github/workflows/ci-dev.yml@v1
+    secrets: inherit

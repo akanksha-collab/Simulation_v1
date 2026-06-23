@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+
+/**
+ * Phased progress for the single (non-streaming) /api/generate call.
+ *
+ * The backend runs research → personas → simulation → report in one request and
+ * returns everything at once, so these phases are an honest *estimate* driven by
+ * elapsed time, not server events. `until` values are cumulative seconds, tuned to
+ * a typical ~8 min run (research ~3min, personas ~3.5min, sim ~40s, report ~70s).
+ */
+const PHASES = [
+  {
+    label: "Researching the audience",
+    until: 180,
+    sub: "Live web search for similar cases & reactions",
+  },
+  {
+    label: "Generating 50 personas",
+    until: 390,
+    sub: "Research-grounded, across archetypes",
+  },
+  {
+    label: "Simulating reactions",
+    until: 430,
+    sub: "Each persona responds to your content",
+  },
+  {
+    label: "Building the report",
+    until: 510,
+    sub: "Scoring goal achievement & key findings",
+  },
+] as const;
+
+const EST_TOTAL = PHASES[PHASES.length - 1].until;
+
+export function Loading() {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const start = performance.now();
+    const id = setInterval(() => {
+      setElapsed((performance.now() - start) / 1000);
+    }, 250);
+    return () => clearInterval(id);
+  }, []);
+
+  // Index of the phase currently in progress (clamped to the last one).
+  const activeIndex = Math.min(
+    PHASES.findIndex((p) => elapsed < p.until),
+    PHASES.length - 1,
+  );
+  const current = activeIndex === -1 ? PHASES.length - 1 : activeIndex;
+
+  // Asymptotic bar that approaches — but never reaches — 100% until results land.
+  const pct = Math.min(95, (elapsed / EST_TOTAL) * 100);
+
+  // m:ss for multi-minute runs (e.g. "1:59"), bare seconds under a minute.
+  const secs = Math.floor(elapsed);
+  const timer =
+    secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+
+  return (
+    <section className="card loading-card" aria-live="polite" aria-busy="true">
+      <div className="loading-head">
+        <h2>{PHASES[current].label}&hellip;</h2>
+        <span className="loading-timer">{timer}</span>
+      </div>
+      <p className="loading-sub">{PHASES[current].sub}</p>
+
+      <div className="progress-track">
+        <div className="progress-bar" style={{ width: `${pct}%` }} />
+      </div>
+
+      <ol className="phase-list">
+        {PHASES.map((p, i) => {
+          const state =
+            i < current ? "done" : i === current ? "active" : "pending";
+          return (
+            <li key={p.label} className={`phase phase-${state}`}>
+              <span className="phase-icon" aria-hidden="true">
+                {state === "done" ? "✓" : i + 1}
+              </span>
+              <span className="phase-label">{p.label}</span>
+              {state === "done" && <span className="phase-tail">done</span>}
+            </li>
+          );
+        })}
+      </ol>
+
+      <p className="loading-foot">
+        This usually takes 6&ndash;15 minutes. You can keep this tab open.
+      </p>
+    </section>
+  );
+}

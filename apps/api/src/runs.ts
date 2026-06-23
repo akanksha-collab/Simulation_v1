@@ -1,0 +1,109 @@
+import { ObjectId, type OptionalId } from "mongodb";
+import { getRunsCollection } from "./db.js";
+import type { GenerateRequest, PersonaResult } from "./schemas.js";
+import type { generatePersonas } from "./generate.js";
+import type { simulate } from "./simulate.js";
+import type { generateReport } from "./report.js";
+
+type GenerateMeta = Awaited<ReturnType<typeof generatePersonas>>["meta"];
+type SimulationPayload = Awaited<ReturnType<typeof simulate>>;
+type ReportPayload = Awaited<ReturnType<typeof generateReport>>;
+
+// Cheap denormalized fields rendered directly in the history list, so it never
+// has to pull the full (large) run document just to show a row.
+export interface RunSummary {
+  headline: string | null;
+  score: number | null;
+  personaCount: number;
+  contentPreview: string;
+  goalPreview: string;
+  totalCostUsd: number;
+}
+
+export interface RunDocument {
+  _id?: ObjectId;
+  createdAt: Date;
+  request: GenerateRequest;
+  result: PersonaResult;
+  meta: GenerateMeta;
+  simulation: SimulationPayload | null;
+  simulationError?: string;
+  report: ReportPayload | null;
+  reportError?: string;
+  summary: RunSummary;
+}
+
+/** What the history list returns per row (id + createdAt + summary only). */
+export interface RunListItem {
+  id: string;
+  createdAt: string;
+  summary: RunSummary;
+}
+
+function preview(text: string | undefined, max = 120): string {
+  if (!text) return "";
+  const trimmed = text.trim();
+  return trimmed.length > max ? trimmed.slice(0, max) + "…" : trimmed;
+}
+
+function totalCost(doc: {
+  meta: GenerateMeta;
+  simulation: SimulationPayload | null;
+  report: ReportPayload | null;
+}): number {
+  return (
+    (doc.meta.costUsd ?? 0) +
+    (doc.simulation?.meta.costUsd ?? 0) +
+    (doc.report?.meta.costUsd ?? 0)
+  );
+}
+
+export function buildSummary(doc: Omit<RunDocument, "summary" | "createdAt">): RunSummary {
+  return {
+    headline: doc.report?.result.headline ?? null,
+    score: doc.report?.result.goalAchievementScore ?? null,
+    personaCount: doc.result.personas.length,
+    contentPreview: preview(doc.request.content),
+    goalPreview: preview(doc.request.userGoal),
+    totalCostUsd: totalCost(doc),
+  };
+}
+
+/** Insert a run; returns its string id. Throws on DB failure (caller decides). */
+export async function saveRun(
+  doc: Omit<RunDocument, "_id" | "createdAt" | "summary">
+): Promise<string> {
+  const collection = await getRunsCollection();
+  const full: OptionalId<RunDocument> = {
+    ...doc,
+    createdAt: new Date(),
+    summary: buildSummary(doc),
+  };
+  const res = await collection.insertOne(full);
+  return res.insertedId.toString();
+}
+
+/** Recent runs, newest first, projected down to id + createdAt + summary. */
+export async function listRuns(limit = 50): Promise<RunListItem[]> {
+  const collection = await getRunsCollection();
+  const docs = await collection
+    .find({}, { projection: { summary: 1, createdAt: 1 } })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .toArray();
+  return docs.map((d) => ({
+    id: d._id!.toString(),
+    createdAt: (d.createdAt instanceof Date ? d.createdAt : new Date(d.createdAt)).toISOString(),
+    summary: d.summary,
+  }));
+}
+
+/** A full run by id, or null if not found / malformed id. */
+export async function getRun(id: string): Promise<(RunDocument & { id: string }) | null> {
+  if (!ObjectId.isValid(id)) return null;
+  const collection = await getRunsCollection();
+  const doc = await collection.findOne({ _id: new ObjectId(id) });
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return { ...rest, _id, id: _id!.toString() };
+}

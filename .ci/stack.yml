@@ -1,0 +1,51 @@
+# Perssonify CI engine — source of truth for what this repo builds & deploys.
+# Two deployables (web + api), each → its own image, ECR repo, and container.
+# deploy-app derives the rest from app+tier:
+#   runtime secret  = <env>/simulation/<tier>   (e.g. dev/simulation/api)
+#   container name  = simulation-<tier>          (e.g. simulation-api)
+#   SSM param prefix= /<env>/simulation/<tier>/
+app: simulation
+auto_remediate: false
+
+defaults:
+  region: us-east-1
+  target_instance: dev-large-01          # EC2 "Name" tag of the box to deploy onto
+  language_version: "22"                  # node major (matches engines + Dockerfiles)
+  package_manager: pnpm
+
+components:
+  # ---- Frontend: Vite SPA served by non-root nginx -------------------------
+  - name: web
+    tier: web                            # → secret dev/simulation/web, container simulation-web
+    path: "."                            # pnpm workspace: install at the root (single lockfile)
+    ecosystem: node
+    framework: vite
+    ecr_repository: perssonify/simulation-web
+    dockerfile: apps/web/Dockerfile      # -f, relative to build_context
+    build_context: "."                   # repo root — workspace deps resolve here
+    port: 8080                           # CONTAINER port nginx listens on ($PORT)
+    host_port: 21006                     # UNIQUE host port on dev-large-01 (next free per §8)
+    host: simulation.hiddenhighlights.com   # TODO: confirm hostname; also configure nginx vhost + DNS
+    checks:
+      lint:      { enabled: false }      # no lint script in @simulation/web
+      typecheck: { enabled: false }      # `vite build` (tsc -b) in the image is the type gate
+      test:      { enabled: false }
+      vuln:      { enabled: true }
+
+  # ---- Backend: Express API (compiled to dist, distroless-style slim) -------
+  - name: api
+    tier: api                            # → secret dev/simulation/api, container simulation-api
+    path: "."
+    ecosystem: node
+    framework: express
+    ecr_repository: perssonify/simulation-api
+    dockerfile: apps/api/Dockerfile
+    build_context: "."
+    port: 8787                           # CONTAINER port (config.ts reads PORT, default 8787)
+    host_port: 21007                     # UNIQUE host port on dev-large-01
+    host: simulation-api.hiddenhighlights.com  # TODO: confirm hostname; also configure nginx vhost + DNS
+    checks:
+      lint:      { enabled: false }      # no eslint configured in @simulation/api
+      typecheck: { enabled: true,  command: "pnpm --filter @simulation/api run typecheck" }
+      test:      { enabled: false }      # no test suite yet
+      vuln:      { enabled: true }

@@ -1,0 +1,21 @@
+# Build context is the repo root for every image, so this is the file Docker
+# reads. Keep the context small and never ship local state into images.
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/*.tsbuildinfo
+**/*.log
+
+# Secrets / local env — images are built with no secrets baked in.
+**/.env
+**/.env.*
+!**/.env.example
+
+# VCS / tooling / local-only cruft
+.git
+.github
+.claude
+docker-compose.yml
+**/_diag6.ts
+**/body.json

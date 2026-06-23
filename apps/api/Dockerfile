@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# Built from the REPO ROOT as context (see .ci/stack.yml build_context: ".")
+# so the pnpm workspace + the single root lockfile are visible.
+FROM node:22-bookworm-slim AS base
+ENV PNPM_HOME="/pnpm" PATH="/pnpm:$PATH" CI="1"
+RUN corepack enable && corepack prepare pnpm@11.1.3 --activate
+WORKDIR /repo
+
+# deps — copy only manifests first to maximise layer cache
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm install --frozen-lockfile
+
+# build — compile just the api to apps/api/dist
+FROM deps AS build
+COPY . .
+RUN pnpm --filter @simulation/api build
+
+# deploy — self-contained dir (prod deps + compiled dist) at /app
+FROM build AS deploy
+RUN pnpm --filter @simulation/api deploy --prod --legacy /app
+
+# runtime — small, non-root
+FROM node:22-bookworm-slim AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=deploy --chown=node:node /app ./
+USER node
+# PORT is injected at deploy time from the runtime secret; default matches config.ts.
+ENV PORT=8787
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "dist/index.js"]

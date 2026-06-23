@@ -5,7 +5,7 @@
       "Bash(mkdir -p src/assets/fonts)",
       "Bash(curl -fsSL -o src/assets/fonts/Roboto-Regular.ttf \"https://github.com/google/fonts/raw/main/apache/roboto/static/Roboto-Regular.ttf\")",
       "Bash(curl -fsSL -o src/assets/fonts/Roboto-Bold.ttf \"https://github.com/google/fonts/raw/main/apache/roboto/static/Roboto-Bold.ttf\")",
-      "Read(//c/c/Users/USER/Desktop/Perssonify/Simulation_v1/frontend/src/assets/**)"
+      "Read(//c/c/Users/USER/Desktop/Simulation/Simulation_v1/frontend/src/assets/**)"
     ]
   }
 }

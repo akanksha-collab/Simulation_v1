@@ -1,0 +1,76 @@
+import "dotenv/config";
+
+function required(name: string): string {
+  const v = process.env[name];
+  if (!v || v.trim() === "") {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return v.trim();
+}
+
+function optional(name: string, fallback: string): string {
+  const v = process.env[name];
+  return v && v.trim() !== "" ? v.trim() : fallback;
+}
+
+export const config = {
+  anthropicApiKey: required("ANTHROPIC_API_KEY"),
+  model: "claude-sonnet-4-6",
+
+  // Persona simulation provider (OpenAI-compatible). Defaults to Groq serving
+  // the open-weight gpt-oss-120b. The key is optional at boot so the
+  // persona-generation flow runs without it; simulate() validates its presence
+  // at call time. GROQ_API_KEY is preferred; OPENAI_API_KEY is a fallback for
+  // pointing the same step at OpenAI's first-party API.
+  openaiApiKey:
+    process.env.GROQ_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim() || "",
+  openaiBaseUrl: optional("OPENAI_BASE_URL", "https://api.groq.com/openai/v1"),
+  openaiModel: optional("OPENAI_MODEL", "openai/gpt-oss-120b"),
+  // Max in-flight simulation calls ("parallelise according to model limit").
+  simulateConcurrency: Number(optional("SIMULATE_CONCURRENCY", "8")),
+
+  langfuse: {
+    publicKey: process.env.LANGFUSE_PUBLIC_KEY?.trim() ?? "",
+    secretKey: process.env.LANGFUSE_SECRET_KEY?.trim() ?? "",
+    baseUrl: optional("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"),
+    promptName: optional("LANGFUSE_PROMPT_NAME", "audience-persona-research"),
+    simulationPromptName: optional(
+      "LANGFUSE_SIMULATION_PROMPT_NAME",
+      "persona-simulation"
+    ),
+    reportPromptName: optional("LANGFUSE_REPORT_PROMPT_NAME", "audience-report"),
+    get enabled(): boolean {
+      return !!(this.publicKey && this.secretKey);
+    },
+  },
+
+  // MongoDB persistence. Every /api/generate run is saved best-effort to the
+  // `runs` collection; the History view reads it back. Defaults target a local
+  // mongod; point MONGODB_URI at Atlas to use a cloud cluster instead.
+  mongoUri: optional("MONGODB_URI", "mongodb://127.0.0.1:27017"),
+  mongoDbName: optional("MONGODB_DB", "persona_research"),
+
+  port: Number(optional("PORT", "8787")),
+  personaCount: Number(optional("PERSONA_COUNT", "50")),
+  personaBatchSize: Number(optional("PERSONA_BATCH_SIZE", "10")),
+
+  // Phase-1 research is serialized: each web search is a round trip the model
+  // waits on, so this is the main lever on phase-1 latency. Lower = faster.
+  webSearchMaxUses: Number(optional("WEB_SEARCH_MAX_USES", "5")),
+
+  // Per-request ceiling for an Anthropic call. A stalled/half-open stream (e.g.
+  // the network drops mid-turn) is aborted after this instead of hanging
+  // indefinitely, so it can be retried. 5 min leaves headroom for slow
+  // web-search turns while still capping runaway hangs.
+  anthropicTimeoutMs: Number(optional("ANTHROPIC_TIMEOUT_MS", "300000")),
+  // How many times to retry a single Anthropic call on a transient network
+  // error (terminated socket, connection reset, timeout) before giving up.
+  anthropicMaxNetworkRetries: Number(optional("ANTHROPIC_MAX_NETWORK_RETRIES", "4")),
+};
+
+// Langfuse SDK reads these from the environment directly.
+if (config.langfuse.enabled) {
+  process.env.LANGFUSE_PUBLIC_KEY = config.langfuse.publicKey;
+  process.env.LANGFUSE_SECRET_KEY = config.langfuse.secretKey;
+  process.env.LANGFUSE_BASE_URL = config.langfuse.baseUrl;
+}
