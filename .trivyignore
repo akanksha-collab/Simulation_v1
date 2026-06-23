@@ -1,0 +1,12 @@
+# Trivy ignore file (required to exist by the CI engine's vuln scan).
+#
+# Add a reviewed exception as: the advisory ID on its own line, preceded by a
+# one-line justification comment. Keep this list short — prefer upgrading the
+# vulnerable dependency (pnpm `overrides` + reinstall) over an ignore.
+#
+# Example:
+#   # d3-color <3.1.0 ReDoS (GHSA-36jr-mh4h-2g58), HIGH — transitive via charts;
+#   # parses developer-provided color strings, not untrusted input.
+#   GHSA-36jr-mh4h-2g58
+#
+# (no exceptions yet)
