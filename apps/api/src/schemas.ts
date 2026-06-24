@@ -12,6 +12,12 @@ export const generateRequestSchema = z.object({
 
 export type GenerateRequest = z.infer<typeof generateRequestSchema>;
 
+export const loginRequestSchema = z.object({
+  password: z.string().min(1, "password is required"),
+});
+
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+
 /* ----------------------------- Result shapes ----------------------------- */
 
 export const researchSummarySchema = z.object({

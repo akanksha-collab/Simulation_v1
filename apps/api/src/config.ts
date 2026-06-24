@@ -50,6 +50,10 @@ export const config = {
   mongoUri: optional("MONGODB_URI", "mongodb://127.0.0.1:27017"),
   mongoDbName: optional("MONGODB_DB", "persona_research"),
 
+  // Optional app password. When set, /api/* routes require a Bearer token from
+  // POST /api/auth/login. Leave unset for open access (local dev).
+  appPassword: optional("APP_PASSWORD", ""),
+
   port: Number(optional("PORT", "8787")),
   personaCount: Number(optional("PERSONA_COUNT", "50")),
   personaBatchSize: Number(optional("PERSONA_BATCH_SIZE", "10")),

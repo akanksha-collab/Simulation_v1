@@ -1,18 +1,41 @@
-import { useState } from "react";
-import { postGenerate, getRun } from "./api";
+import { useEffect, useState } from "react";
+import { postGenerate, getRun, setUnauthorizedHandler } from "./api";
+import { getAuthStatus, getAuthToken } from "./auth";
 import type { GenerateRequest, GenerateResponse } from "./types";
 import { InputForm } from "./components/InputForm";
 import { ResultView } from "./components/ResultView";
 import { HistoryList } from "./components/HistoryList";
 import { Loading } from "./components/Loading";
+import { LoginForm } from "./components/LoginForm";
 
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GenerateResponse | null>(null);
   const [request, setRequest] = useState<GenerateRequest | null>(null);
   // Bumped after each save so the sidebar History list refetches.
   const [historyKey, setHistoryKey] = useState(0);
+
+  useEffect(() => {
+    getAuthStatus()
+      .then(({ required }) => {
+        setAuthRequired(required);
+        setAuthenticated(!required || !!getAuthToken());
+      })
+      .catch(() => {
+        setAuthRequired(false);
+        setAuthenticated(true);
+      })
+      .finally(() => setAuthReady(true));
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setAuthenticated(false));
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   async function handleSubmit(payload: GenerateRequest) {
     setLoading(true);
@@ -50,6 +73,14 @@ export default function App() {
     setData(null);
     setRequest(null);
     setError(null);
+  }
+
+  if (!authReady) {
+    return null;
+  }
+
+  if (authRequired && !authenticated) {
+    return <LoginForm onSuccess={() => setAuthenticated(true)} />;
   }
 
   return (
