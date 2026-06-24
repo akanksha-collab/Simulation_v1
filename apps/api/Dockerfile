@@ -28,9 +28,17 @@ FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 # Refresh Debian packages so the image ships current security patches; the CI
 # Trivy gate fails the build on any HIGH/CRITICAL OS-package CVE.
+# Also drop npm/npx/corepack: the app runs via `node` directly, and the bundled
+# npm vendors a vulnerable picomatch (CVE-2026-33671) that pnpm overrides can't
+# reach. Removing them clears the finding and shrinks the runtime attack surface.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm \
+              /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm \
+              /usr/local/bin/npx \
+              /usr/local/bin/corepack
 WORKDIR /app
 COPY --from=deploy --chown=node:node /app ./
 USER node
