@@ -6,7 +6,7 @@ const content = `Beyond Meat, Inc. Class Action Lawsuit – BYND. A federal secu
 const filled = [
   "# Content / Product / Ad / Announcement", content, "",
   "# What I Am Trying To Do", "create engagement, attract people to file the case, take action", "",
-  "# What I Want To Learn From The Audience", "how will they react by reading this", "",
+  "# What do you want to learn from the audience", "how will they react by reading this", "",
   "# Historical Data (optional)", "(none provided)", "",
   "# Additional Instructions (optional)", "(none provided)",
 ].join("\n");

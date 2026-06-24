@@ -63,7 +63,7 @@ export function InputForm({ onSubmit, error }: Props) {
         />
       </Field>
 
-      <Field label="What I'm trying to do" required hint="Your goal.">
+      <Field label="What are you trying to do" required hint="Your goal.">
         <textarea
           value={userGoal}
           onChange={(e) => setUserGoal(e.target.value)}
@@ -73,7 +73,7 @@ export function InputForm({ onSubmit, error }: Props) {
       </Field>
 
       <Field
-        label="What I want to learn from the audience"
+        label="What do you want to learn from the audience"
         required
         hint="The questions behind this research."
       >

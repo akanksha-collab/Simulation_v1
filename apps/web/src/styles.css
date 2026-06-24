@@ -332,6 +332,21 @@ body {
   background: var(--surface-2);
   border-color: transparent;
 }
+.btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(220, 38, 38, 0.25);
+}
+.btn-danger:hover {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+.btn-danger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
 
 :where(button, a, input, textarea, select):focus-visible {
   outline: none;
@@ -561,6 +576,12 @@ textarea:focus,
   font-size: 12.5px;
   color: var(--muted);
   text-align: center;
+}
+
+.loading-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
 }
 
 /* legacy loading (fallback) */
@@ -1373,6 +1394,43 @@ textarea:focus,
   flex-direction: column;
   gap: 8px;
 }
+.history-row {
+  position: relative;
+}
+/* Reveal the delete affordance on hover/focus; keep it visible while deleting. */
+.history-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--transition), background var(--transition),
+    color var(--transition), border-color var(--transition);
+}
+.history-row:hover .history-delete,
+.history-delete:focus-visible,
+.history-delete:disabled {
+  opacity: 1;
+}
+.history-delete:hover {
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+.history-delete:disabled {
+  cursor: not-allowed;
+}
+
 .history-item {
   width: 100%;
   text-align: left;

@@ -98,11 +98,14 @@ function fill(template: string, vars: Record<string, string>): string {
 async function withConcurrency<T>(
   items: T[],
   limit: number,
-  worker: (item: T, index: number) => Promise<void>
+  worker: (item: T, index: number) => Promise<void>,
+  signal?: AbortSignal
 ): Promise<void> {
   let next = 0;
   const lanes = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
     while (true) {
+      // Stop pulling new work once the run has been cancelled.
+      if (signal?.aborted) return;
       const i = next++;
       if (i >= items.length) return;
       await worker(items[i], i);
@@ -112,7 +115,8 @@ async function withConcurrency<T>(
 }
 
 export async function simulate(
-  req: SimulateRequest
+  req: SimulateRequest,
+  signal?: AbortSignal
 ): Promise<{ result: SimulateResult; meta: SimulateMeta }> {
   assertOpenAIConfigured();
 
@@ -155,7 +159,7 @@ export async function simulate(
     );
 
     try {
-      const { content, usage } = await runSimulationCall(system, user, label);
+      const { content, usage } = await runSimulationCall(system, user, label, signal);
       totalUsage = addUsage(totalUsage, usage);
 
       let parsedOutput;
@@ -192,7 +196,7 @@ export async function simulate(
       };
       gen?.update({ output: { error: message } }).end();
     }
-  });
+  }, signal);
 
   const failed = responses.filter((r) => r.error).length;
   const succeeded = responses.length - failed;

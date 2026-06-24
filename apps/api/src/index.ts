@@ -6,12 +6,25 @@ import cors from "cors";
 import { pinoHttp } from "pino-http";
 import { config } from "./config.js";
 import { logger } from "./logger.js";
-import { generateRequestSchema, simulateRequestSchema } from "./schemas.js";
+import {
+  generateRequestSchema,
+  simulateRequestSchema,
+  type GenerateRequest,
+} from "./schemas.js";
 import { generatePersonas } from "./generate.js";
 import { simulate } from "./simulate.js";
 import { generateReport } from "./report.js";
 import { connectDb } from "./db.js";
-import { saveRun, listRuns, getRun } from "./runs.js";
+import { saveRun, listRuns, getRun, deleteRun } from "./runs.js";
+import {
+  createJob,
+  finishJob,
+  failJob,
+  subscribe,
+  cancelJob,
+  isJobCancelled,
+  getJobSignal,
+} from "./jobs.js";
 
 const app = express();
 app.use(cors());
@@ -22,7 +35,7 @@ app.get("/health", (_req, res) => {
   res.json({ ok: true, model: config.model, langfuse: config.langfuse.enabled });
 });
 
-app.post("/api/generate", async (req, res) => {
+app.post("/api/generate", (req, res) => {
   const parsed = generateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -34,59 +47,108 @@ app.post("/api/generate", async (req, res) => {
     });
   }
 
-  logger.info("[server] POST /api/generate received");
+  // Start the 6–15 minute pipeline in the BACKGROUND and return immediately. The
+  // client streams the result over GET /api/generate/:id/events (SSE), so no
+  // request is ever held open long enough for a proxy to 504 it.
+  const jobId = createJob();
+  logger.info(`[server] POST /api/generate received — job ${jobId} started`);
+  res.status(202).json({ jobId });
+  void runGenerateJob(jobId, parsed.data);
+});
+
+// Stream a job's outcome to the browser. Resolves with a `done` event carrying
+// the full GenerateResponse, or an `error` event with a message.
+app.get("/api/generate/:id/events", (req, res) => {
+  if (!subscribe(req.params.id, res)) {
+    res.status(404).json({ error: "Job not found" });
+  }
+});
+
+// Stop a running job. The result is discarded and never persisted, so nothing
+// for this run is left in the database (it is only saved on completion).
+app.post("/api/generate/:id/cancel", (req, res) => {
+  if (!cancelJob(req.params.id)) {
+    return res.status(404).json({ error: "Job not found or already finished" });
+  }
+  logger.info(`[server] job ${req.params.id} cancelled by client`);
+  res.json({ ok: true });
+});
+
+/** Runs the full pipeline for a job, then resolves it via the job registry. */
+async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<void> {
+  const signal = getJobSignal(jobId);
   try {
-    const { result, meta } = await generatePersonas(parsed.data);
+    const { result, meta } = await generatePersonas(data, signal);
 
     // Auto-start the persona simulation on the freshly generated personas.
     // Logs stream to the terminal under the [simulate +Xs] prefix. A simulation
-    // failure does not fail the request — the (already paid-for) personas are
-    // still returned, with the error surfaced under `simulationError`.
+    // failure does not fail the run — the (already paid-for) personas are still
+    // returned, with the error surfaced under `simulationError`.
     logger.info(
       `[server] generation complete (${result.personas.length} personas) — auto-starting simulation`
     );
     let simulation: Awaited<ReturnType<typeof simulate>> | null = null;
     let simulationError: string | undefined;
     try {
-      simulation = await simulate({
-        content: parsed.data.content,
-        personas: result.personas,
-        questions: result.questionsToAskPersonas,
-      });
+      simulation = await simulate(
+        {
+          content: data.content,
+          personas: result.personas,
+          questions: result.questionsToAskPersonas,
+        },
+        signal
+      );
     } catch (err) {
       simulationError = err instanceof Error ? err.message : String(err);
       logger.error({ err }, "[simulate] auto-run failed");
     }
 
+    // A stop during simulation: bail before spending a report call. simulate()
+    // swallows per-persona aborts, so check the signal explicitly here.
+    if (signal?.aborted) {
+      logger.info(`[server] job ${jobId} cancelled during simulation — discarding`);
+      return;
+    }
+
     // Auto-run the report on the simulation reactions. Like simulation, a report
-    // failure does not fail the request — personas and simulation are already
-    // paid for, so they're still returned with the error under `reportError`.
+    // failure does not fail the run — personas and simulation are already paid
+    // for, so they're still returned with the error under `reportError`.
     let report: Awaited<ReturnType<typeof generateReport>> | null = null;
     let reportError: string | undefined;
     if (simulation && simulation.result.responses.length > 0) {
       logger.info("[server] simulation complete — auto-starting report");
       try {
-        report = await generateReport({
-          content: parsed.data.content,
-          userGoal: parsed.data.userGoal,
-          audienceQuestions: parsed.data.audienceQuestions,
-          historicalData: parsed.data.historicalData,
-          researchSummary: result.researchSummary,
-          responses: simulation.result.responses,
-        });
+        report = await generateReport(
+          {
+            content: data.content,
+            userGoal: data.userGoal,
+            audienceQuestions: data.audienceQuestions,
+            historicalData: data.historicalData,
+            researchSummary: result.researchSummary,
+            responses: simulation.result.responses,
+          },
+          signal
+        );
       } catch (err) {
         reportError = err instanceof Error ? err.message : String(err);
         logger.error({ err }, "[report] auto-run failed");
       }
     }
 
-    // Persist the full run (best-effort). A save failure must not fail the
-    // request — the personas/simulation/report are already paid for and
-    // returned regardless; we just won't have it in History.
+    // If the client stopped the run, discard everything: don't persist it and
+    // don't push a result. Nothing for this run is left in the database.
+    if (isJobCancelled(jobId)) {
+      logger.info(`[server] job ${jobId} was cancelled — discarding result, not saving`);
+      return;
+    }
+
+    // Persist the full run (best-effort). A save failure must not fail the run —
+    // the personas/simulation/report are already paid for and returned
+    // regardless; we just won't have it in History.
     let id: string | undefined;
     try {
       id = await saveRun({
-        request: parsed.data,
+        request: data,
         result,
         meta,
         simulation: simulation ?? null,
@@ -99,7 +161,7 @@ app.post("/api/generate", async (req, res) => {
       logger.warn({ err }, "[server] failed to save run to MongoDB");
     }
 
-    res.json({
+    finishJob(jobId, {
       id,
       result,
       meta,
@@ -109,15 +171,18 @@ app.post("/api/generate", async (req, res) => {
       reportError,
     });
   } catch (err) {
-    logger.error({ err }, "[generate] failed");
-    res.status(500).json({
-      error: "Generation failed",
-      message: err instanceof Error ? err.message : String(err),
-    });
+    // An abort is an expected user stop, not a failure. failJob no-ops on a
+    // cancelled job, so the closed stream gets no spurious error event.
+    if (signal?.aborted) {
+      logger.info(`[server] job ${jobId} aborted by client stop`);
+    } else {
+      logger.error({ err }, "[generate] failed");
+      failJob(jobId, err instanceof Error ? err.message : String(err));
+    }
   } finally {
     await flushTraces();
   }
-});
+}
 
 app.post("/api/simulate", async (req, res) => {
   const parsed = simulateRequestSchema.safeParse(req.body);
@@ -155,6 +220,21 @@ app.get("/api/runs", async (_req, res) => {
     logger.error({ err }, "[runs] list failed");
     res.status(500).json({
       error: "Failed to list runs",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+// History: delete one run by id.
+app.delete("/api/runs/:id", async (req, res) => {
+  try {
+    const deleted = await deleteRun(req.params.id);
+    if (!deleted) return res.status(404).json({ error: "Run not found" });
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, "[runs] delete failed");
+    res.status(500).json({
+      error: "Failed to delete run",
       message: err instanceof Error ? err.message : String(err),
     });
   }

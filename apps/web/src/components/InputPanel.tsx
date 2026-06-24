@@ -10,12 +10,12 @@ const FIELDS: { key: keyof GenerateRequest; label: string; hint: string }[] = [
   },
   {
     key: "userGoal",
-    label: "What I'm trying to do",
+    label: "What are you trying to do",
     hint: "Your goal.",
   },
   {
     key: "audienceQuestions",
-    label: "What I want to learn from the audience",
+    label: "What do you want to learn from the audience",
     hint: "The questions behind this research.",
   },
   {
