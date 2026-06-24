@@ -44,20 +44,24 @@ export interface SimulationCallResult {
 export async function runSimulationCall(
   system: string,
   user: string,
-  label: string
+  label: string,
+  signal?: AbortSignal
 ): Promise<SimulationCallResult> {
   const openai = openaiClient();
 
   const attempt = async (): Promise<SimulationCallResult> => {
-    const res = await openai.chat.completions.create({
-      model: config.openaiModel,
-      temperature: 0.8,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-    });
+    const res = await openai.chat.completions.create(
+      {
+        model: config.openaiModel,
+        temperature: 0.8,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+      },
+      { signal }
+    );
 
     const content = res.choices[0]?.message?.content?.trim() ?? "";
     if (!content) {
@@ -73,6 +77,8 @@ export async function runSimulationCall(
   try {
     return await attempt();
   } catch (err) {
+    // A user-initiated stop is final — don't retry it.
+    if (signal?.aborted || (err as { name?: string })?.name === "AbortError") throw err;
     logger.info(
       `[${label}] retrying after error: ${err instanceof Error ? err.message : String(err)}`
     );

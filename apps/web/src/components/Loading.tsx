@@ -33,7 +33,14 @@ const PHASES = [
 
 const EST_TOTAL = PHASES[PHASES.length - 1].until;
 
-export function Loading() {
+interface Props {
+  /** Stop the run, discard its data, and return to the input form. */
+  onStop?: () => void;
+  /** True while the stop request is in flight (disables the button). */
+  stopping?: boolean;
+}
+
+export function Loading({ onStop, stopping }: Props) {
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -90,6 +97,19 @@ export function Loading() {
       <p className="loading-foot">
         This usually takes 6&ndash;15 minutes. You can keep this tab open.
       </p>
+
+      {onStop && (
+        <div className="loading-actions">
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={onStop}
+            disabled={stopping}
+          >
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

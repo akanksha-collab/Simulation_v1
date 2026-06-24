@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { postGenerate, getRun } from "./api";
+import { useRef, useState } from "react";
+import { startGenerate, streamGenerate, getRun, cancelGenerate } from "./api";
 import type { GenerateRequest, GenerateResponse } from "./types";
 import { InputForm } from "./components/InputForm";
 import { ResultView } from "./components/ResultView";
@@ -8,29 +8,61 @@ import { Loading } from "./components/Loading";
 
 export default function App() {
   const [loading, setLoading] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GenerateResponse | null>(null);
   const [request, setRequest] = useState<GenerateRequest | null>(null);
   // Bumped after each save so the sidebar History list refetches.
   const [historyKey, setHistoryKey] = useState(0);
+  // The in-flight run: its job id and an AbortController to stop awaiting it.
+  const jobRef = useRef<{ id: string; controller: AbortController } | null>(null);
 
   async function handleSubmit(payload: GenerateRequest) {
     setLoading(true);
     setError(null);
     setData(null);
     setRequest(payload);
+    const controller = new AbortController();
     try {
-      const res = await postGenerate(payload);
+      const jobId = await startGenerate(payload);
+      jobRef.current = { id: jobId, controller };
+      const res = await streamGenerate(jobId, controller.signal);
+      // Ignore a late result if this job is no longer the active one (the user
+      // opened a saved run or reset while it was still streaming).
+      if (jobRef.current?.controller !== controller) return;
       setData(res);
       setHistoryKey((k) => k + 1);
     } catch (err) {
+      // A user-initiated stop aborts the stream; handleStop owns the UI reset.
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (jobRef.current?.controller === controller) jobRef.current = null;
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
+  async function handleStop() {
+    const job = jobRef.current;
+    if (!job) return;
+    setStopping(true);
+    // Stop awaiting the stream, then tell the server to discard the run so none
+    // of its data is persisted.
+    job.controller.abort();
+    try {
+      await cancelGenerate(job.id);
+    } catch {
+      /* best-effort: the job may have already finished */
+    }
+    jobRef.current = null;
+    setStopping(false);
+    reset();
+  }
+
   async function openRun(id: string) {
+    // Abandon any in-flight run so its late stream can't overwrite this one.
+    jobRef.current?.controller.abort();
+    jobRef.current = null;
     setLoading(true);
     setError(null);
     setData(null);
@@ -47,9 +79,13 @@ export default function App() {
   }
 
   function reset() {
+    // Abandon any in-flight run so its late stream can't overwrite the reset.
+    jobRef.current?.controller.abort();
+    jobRef.current = null;
     setData(null);
     setRequest(null);
     setError(null);
+    setLoading(false);
   }
 
   return (
@@ -73,7 +109,7 @@ export default function App() {
         </aside>
 
         <main className="app">
-          {loading && <Loading />}
+          {loading && <Loading onStop={handleStop} stopping={stopping} />}
           {!loading && data && (
             <ResultView data={data} request={request} onReset={reset} />
           )}

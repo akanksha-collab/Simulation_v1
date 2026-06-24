@@ -21,6 +21,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * request timeout. Deliberately excludes HTTP-level errors (4xx/5xx with a
  * status) — those are the SDK's job and rarely fixed by a blind retry.
  */
+/**
+ * True for a client-initiated abort (the user hit Stop). These must never be
+ * retried or swallowed as a transient network blip — they propagate straight up
+ * so the whole run tears down promptly.
+ */
+function isAbortError(err: unknown): boolean {
+  if (err instanceof Anthropic.APIUserAbortError) return true;
+  const e = err as { name?: string };
+  return e?.name === "AbortError";
+}
+
 function isRetryableNetworkError(err: unknown): boolean {
   if (err instanceof Anthropic.APIConnectionError) return true;
   const e = err as { message?: string; name?: string; code?: string; cause?: { code?: string } };
@@ -43,7 +54,11 @@ function isRetryableNetworkError(err: unknown): boolean {
  * batches at once when the network dropped) is retried instead of bubbling up and
  * failing the whole batch. Non-network errors propagate immediately.
  */
-async function withNetworkRetry<T>(op: () => Promise<T>, label: string): Promise<T> {
+async function withNetworkRetry<T>(
+  op: () => Promise<T>,
+  label: string,
+  signal?: AbortSignal
+): Promise<T> {
   const maxRetries = Math.max(0, config.anthropicMaxNetworkRetries);
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -51,6 +66,8 @@ async function withNetworkRetry<T>(op: () => Promise<T>, label: string): Promise
       return await op();
     } catch (err) {
       lastErr = err;
+      // A user-initiated stop is final — never retry it, never back off.
+      if (signal?.aborted || isAbortError(err)) throw err;
       if (attempt >= maxRetries || !isRetryableNetworkError(err)) throw err;
       const backoffMs = Math.min(30000, 1000 * 2 ** attempt); // 1s, 2s, 4s, 8s, … capped 30s
       const reason = err instanceof Error ? err.message : String(err);
@@ -74,11 +91,13 @@ async function withNetworkRetry<T>(op: () => Promise<T>, label: string): Promise
  */
 async function streamToMessage(
   params: Anthropic.MessageCreateParamsNonStreaming,
-  label: string
+  label: string,
+  signal?: AbortSignal
 ): Promise<Anthropic.Message> {
   return withNetworkRetry(async () => {
     const stream = anthropic.messages.stream(
-      params as unknown as Anthropic.MessageStreamParams
+      params as unknown as Anthropic.MessageStreamParams,
+      { signal }
     );
     stream.on("contentBlock", (block) => {
       if (
@@ -90,7 +109,7 @@ async function streamToMessage(
       }
     });
     return stream.finalMessage();
-  }, label);
+  }, label, signal);
 }
 
 export interface Usage {
@@ -160,6 +179,8 @@ async function runStructuredTool(
      * or off-schema input, so callers validate and we retry on failure.
      */
     validate?: (json: unknown) => string | null;
+    /** Aborts the in-flight request and stops the retry loop when fired. */
+    signal?: AbortSignal;
   },
   label: string
 ): Promise<{ json: unknown; usage: Usage }> {
@@ -168,6 +189,7 @@ async function runStructuredTool(
   let lastError = "";
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    opts.signal?.throwIfAborted();
     const messages: Anthropic.MessageParam[] = [
       { role: "user", content: opts.userText },
     ];
@@ -199,7 +221,8 @@ async function runStructuredTool(
         tool_choice: { type: "tool", name: opts.toolName },
         messages,
       } as unknown as Anthropic.MessageCreateParamsNonStreaming,
-      label
+      label,
+      opts.signal
     );
     usage = addUsage(usage, usageOf(response));
 
@@ -250,19 +273,21 @@ export interface ResearchResult {
  */
 async function runToolLoop(
   params: Anthropic.MessageCreateParamsNonStreaming,
-  label: string
+  label: string,
+  signal?: AbortSignal
 ): Promise<{ text: string; usage: Usage; searches: number }> {
   const messages = [...((params.messages ?? []) as Anthropic.MessageParam[])];
   let usage = ZERO;
   let searches = 0;
-  let response = await streamToMessage({ ...params, messages }, label);
+  let response = await streamToMessage({ ...params, messages }, label, signal);
   usage = addUsage(usage, usageOf(response));
   searches += countSearches(response);
 
   let cont = 0;
   while (response.stop_reason === "pause_turn" && cont < 4) {
+    signal?.throwIfAborted();
     messages.push({ role: "assistant", content: response.content });
-    response = await streamToMessage({ ...params, messages }, label);
+    response = await streamToMessage({ ...params, messages }, label, signal);
     usage = addUsage(usage, usageOf(response));
     searches += countSearches(response);
     cont++;
@@ -292,7 +317,8 @@ export async function runResearch(
   system: string,
   userText: string,
   foundationJsonSchema: unknown,
-  validateFoundation?: (json: unknown) => string | null
+  validateFoundation?: (json: unknown) => string | null,
+  signal?: AbortSignal
 ): Promise<ResearchResult> {
   let usage = ZERO;
   let searches = 0;
@@ -328,7 +354,9 @@ export async function runResearch(
           },
         ],
       } as unknown as Anthropic.MessageCreateParamsNonStreaming;
-      return runToolLoop(params, `scout-${i + 1}`).catch((err) => {
+      return runToolLoop(params, `scout-${i + 1}`, signal).catch((err) => {
+        // Propagate a user-initiated stop; only swallow genuine scout failures.
+        if (signal?.aborted || isAbortError(err)) throw err;
         logger.info(
           `[scout-${i + 1}] FAILED: ${err instanceof Error ? err.message : String(err)}`
         );
@@ -372,6 +400,7 @@ export async function runResearch(
         "archetypes, questions to ask the personas, and a confidence assessment.",
       schema: foundationJsonSchema,
       validate: validateFoundation,
+      signal,
     },
     "research-synthesis"
   );
@@ -396,7 +425,8 @@ export async function runPersonaBatch(
   system: string,
   userText: string,
   jsonSchema: unknown,
-  validatePersonas?: (json: unknown) => string | null
+  validatePersonas?: (json: unknown) => string | null,
+  signal?: AbortSignal
 ): Promise<BatchResult> {
   return runStructuredTool(
     {
@@ -409,6 +439,7 @@ export async function runPersonaBatch(
       schema: jsonSchema,
       effort: "low",
       validate: validatePersonas,
+      signal,
     },
     "persona-batch"
   );
@@ -431,7 +462,8 @@ export async function runReport(
   system: string,
   userText: string,
   jsonSchema: unknown,
-  validateReport?: (json: unknown) => string | null
+  validateReport?: (json: unknown) => string | null,
+  signal?: AbortSignal
 ): Promise<ReportResult> {
   return runStructuredTool(
     {
@@ -444,6 +476,7 @@ export async function runReport(
         "strengths, prioritized improvements, and key findings.",
       schema: jsonSchema,
       validate: validateReport,
+      signal,
     },
     "report-generation"
   );

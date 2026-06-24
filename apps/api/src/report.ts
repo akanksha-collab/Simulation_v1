@@ -166,7 +166,8 @@ function validateReport(json: unknown): string | null {
 }
 
 export async function generateReport(
-  input: ReportInput
+  input: ReportInput,
+  signal?: AbortSignal
 ): Promise<{ result: ReportResult; meta: ReportMeta }> {
   const startedAt = Date.now();
   const log = makeLogger(startedAt);
@@ -199,7 +200,8 @@ export async function generateReport(
       prompt.text,
       userText,
       reportJsonSchema,
-      validateReport
+      validateReport,
+      signal
     );
 
     const modelOutput = reportModelOutputSchema.parse(json);

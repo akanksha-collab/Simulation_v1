@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listRuns } from "../api";
+import { listRuns, deleteRun } from "../api";
 import type { RunListItem } from "../types";
 
 function formatDate(iso: string): string {
@@ -23,6 +23,23 @@ interface Props {
 export function HistoryList({ onOpen, refreshKey }: Props) {
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Id currently being deleted, so we can disable just that row's button.
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  // A failed delete is non-fatal — surface it inline without hiding the list.
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function handleDelete(id: string) {
+    setDeletingId(id);
+    setDeleteError(null);
+    try {
+      await deleteRun(id);
+      setRuns((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -70,9 +87,10 @@ export function HistoryList({ onOpen, refreshKey }: Props) {
   return (
     <section className="history">
       <h2 className="history-title">Recent runs</h2>
+      {deleteError && <p className="muted">Could not delete run: {deleteError}</p>}
       <ul className="history-list">
         {runs.map((run) => (
-          <li key={run.id}>
+          <li key={run.id} className="history-row">
             <button className="history-item" onClick={() => onOpen(run.id)}>
               <div className="history-item-main">
                 <span className="history-item-headline">
@@ -89,6 +107,25 @@ export function HistoryList({ onOpen, refreshKey }: Props) {
                 <span className="pill">{run.summary.personaCount} personas</span>
                 <span className="history-item-date">{formatDate(run.createdAt)}</span>
               </div>
+            </button>
+            <button
+              className="history-delete"
+              title="Delete this run"
+              aria-label="Delete this run"
+              disabled={deletingId === run.id}
+              onClick={() => handleDelete(run.id)}
+            >
+              {deletingId === run.id ? (
+                "…"
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6" />
+                  <path d="M14 11v6" />
+                </svg>
+              )}
             </button>
           </li>
         ))}

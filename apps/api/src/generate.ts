@@ -73,7 +73,7 @@ function fillTemplate(req: GenerateRequest): string {
     "# What I Am Trying To Do",
     req.userGoal,
     "",
-    "# What I Want To Learn From The Audience",
+    "# What do you want to learn from the audience",
     req.audienceQuestions,
     "",
     "# Historical Data (optional)",
@@ -162,7 +162,8 @@ function validatePersonaBatch(json: unknown): string | null {
 }
 
 export async function generatePersonas(
-  req: GenerateRequest
+  req: GenerateRequest,
+  signal?: AbortSignal
 ): Promise<{ result: PersonaResult; meta: GenerateMeta }> {
   const startedAt = Date.now();
   const log = makeLogger(startedAt);
@@ -193,7 +194,7 @@ export async function generatePersonas(
 
   log("phase 1: research — parallel web-search scouts + synthesis…");
   const research = await withHeartbeat(log, "phase 1 research", 15000, () =>
-    runResearch(prompt.text, filled, foundationJsonSchema, validateFoundation)
+    runResearch(prompt.text, filled, foundationJsonSchema, validateFoundation, signal)
   );
   totalUsage = addUsage(totalUsage, research.usage);
   totalSearches += research.searches;
@@ -269,7 +270,8 @@ export async function generatePersonas(
       prompt.text,
       input,
       personaBatchJsonSchema,
-      validatePersonaBatch
+      validatePersonaBatch,
+      signal
     );
     totalUsage = addUsage(totalUsage, res.usage);
 
@@ -299,6 +301,7 @@ export async function generatePersonas(
   const batchResults = await Promise.all(
     batchCounts.map((count, i) =>
       runBatch(i, count).catch((err) => {
+        if (signal?.aborted) throw err; // user stopped — abort the whole run
         log(`batch ${i + 1} FAILED: ${err instanceof Error ? err.message : String(err)}`);
         return [] as Persona[];
       })
@@ -313,6 +316,7 @@ export async function generatePersonas(
     const missing = total - personas.length;
     log(`top-up: short by ${missing}, requesting one more batch…`);
     const extra = await runBatch(numBatches, missing).catch((err) => {
+      if (signal?.aborted) throw err; // user stopped — abort the whole run
       log(`top-up FAILED: ${err instanceof Error ? err.message : String(err)}`);
       return [] as Persona[];
     });

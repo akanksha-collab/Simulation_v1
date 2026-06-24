@@ -98,6 +98,14 @@ export async function listRuns(limit = 50): Promise<RunListItem[]> {
   }));
 }
 
+/** Delete a run by id. Returns true if a document was removed. */
+export async function deleteRun(id: string): Promise<boolean> {
+  if (!ObjectId.isValid(id)) return false;
+  const collection = await getRunsCollection();
+  const res = await collection.deleteOne({ _id: new ObjectId(id) });
+  return res.deletedCount > 0;
+}
+
 /** A full run by id, or null if not found / malformed id. */
 export async function getRun(id: string): Promise<(RunDocument & { id: string }) | null> {
   if (!ObjectId.isValid(id)) return null;
