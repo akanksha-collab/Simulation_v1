@@ -1422,6 +1422,12 @@ textarea:focus,
 .history-delete:disabled {
   opacity: 1;
 }
+/* Coarse pointers (touch) have no hover, so reveal the affordance by default. */
+@media (hover: none) {
+  .history-delete {
+    opacity: 1;
+  }
+}
 .history-delete:hover {
   background: #fee2e2;
   border-color: #fecaca;

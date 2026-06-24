@@ -25,14 +25,17 @@ export function HistoryList({ onOpen, refreshKey }: Props) {
   const [error, setError] = useState<string | null>(null);
   // Id currently being deleted, so we can disable just that row's button.
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // A failed delete is non-fatal — surface it inline without hiding the list.
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function handleDelete(id: string) {
     setDeletingId(id);
+    setDeleteError(null);
     try {
       await deleteRun(id);
       setRuns((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setDeleteError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingId(null);
     }
@@ -84,6 +87,7 @@ export function HistoryList({ onOpen, refreshKey }: Props) {
   return (
     <section className="history">
       <h2 className="history-title">Recent runs</h2>
+      {deleteError && <p className="muted">Could not delete run: {deleteError}</p>}
       <ul className="history-list">
         {runs.map((run) => (
           <li key={run.id} className="history-row">

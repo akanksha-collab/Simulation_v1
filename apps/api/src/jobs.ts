@@ -147,6 +147,13 @@ export function subscribe(id: string, res: Response): boolean {
     res.end();
     return true;
   }
+  if (job.status === "cancelled") {
+    // Cancelled is terminal too — a reconnecting stream must be ended here, not
+    // left to fall through and heartbeat forever on a job that never completes.
+    sendEvent(res, "error", { message: "Generation was cancelled." });
+    res.end();
+    return true;
+  }
 
   // Still running: flush a first byte now, then keep the connection warm.
   res.write(": connected\n\n");

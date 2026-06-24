@@ -27,6 +27,9 @@ export default function App() {
       const jobId = await startGenerate(payload);
       jobRef.current = { id: jobId, controller };
       const res = await streamGenerate(jobId, controller.signal);
+      // Ignore a late result if this job is no longer the active one (the user
+      // opened a saved run or reset while it was still streaming).
+      if (jobRef.current?.controller !== controller) return;
       setData(res);
       setHistoryKey((k) => k + 1);
     } catch (err) {
@@ -57,6 +60,9 @@ export default function App() {
   }
 
   async function openRun(id: string) {
+    // Abandon any in-flight run so its late stream can't overwrite this one.
+    jobRef.current?.controller.abort();
+    jobRef.current = null;
     setLoading(true);
     setError(null);
     setData(null);
@@ -73,6 +79,9 @@ export default function App() {
   }
 
   function reset() {
+    // Abandon any in-flight run so its late stream can't overwrite the reset.
+    jobRef.current?.controller.abort();
+    jobRef.current = null;
     setData(null);
     setRequest(null);
     setError(null);
