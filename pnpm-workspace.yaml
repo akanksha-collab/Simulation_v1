@@ -1,6 +1,14 @@
 packages:
   - "apps/*"
 
+# Security overrides: force non-vulnerable picomatch across all release lines
+# (CVE-2026-33671, ReDoS via crafted extglob patterns). picomatch is a build-time
+# transitive dep (vite/fdir/tinyglobby); pinning here keeps every install patched.
+overrides:
+  "picomatch@<2.3.2": "2.3.2"
+  "picomatch@>=3.0.0 <3.0.2": "3.0.2"
+  "picomatch@>=4.0.0 <4.0.4": "4.0.4"
+
 # pnpm build-script allowlist. esbuild links its platform binary for the Vite
 # build, so it must be allowed; core-js (funding banner) and protobufjs
 # (transitive via OTEL/Langfuse) don't need their scripts.

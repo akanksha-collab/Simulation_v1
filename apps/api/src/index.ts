@@ -8,9 +8,10 @@ import { config } from "./config.js";
 import { logger } from "./logger.js";
 import {
   generateRequestSchema,
+  loginRequestSchema,
   simulateRequestSchema,
-  type GenerateRequest,
 } from "./schemas.js";
+import { isAuthEnabled, issueToken, requireAuth } from "./auth.js";
 import { generatePersonas } from "./generate.js";
 import { simulate } from "./simulate.js";
 import { generateReport } from "./report.js";
@@ -35,7 +36,39 @@ app.get("/health", (_req, res) => {
   res.json({ ok: true, model: config.model, langfuse: config.langfuse.enabled });
 });
 
-app.post("/api/generate", (req, res) => {
+
+app.get("/api/auth/status", (_req, res) => {
+  res.json({ required: isAuthEnabled() });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  if (!isAuthEnabled()) {
+    return res.status(400).json({ error: "Password protection is not enabled" });
+  }
+
+  const parsed = loginRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid request",
+      details: parsed.error.issues.map((i) => ({
+        path: i.path.join("."),
+        message: i.message,
+      })),
+    });
+  }
+
+  const token = issueToken(parsed.data.password);
+  if (!token) {
+    return res.status(401).json({ error: "Invalid password" });
+  }
+
+  res.json({ token });
+});
+
+app.use(requireAuth);
+
+app.post("/api/generate", async (req, res) => {
+
   const parsed = generateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({

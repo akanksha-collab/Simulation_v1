@@ -1,12 +1,17 @@
 import { useRef, useState } from "react";
-import { startGenerate, streamGenerate, getRun, cancelGenerate } from "./api";
+import { startGenerate, streamGenerate, getRun, cancelGenerate ,setUnauthorizedHandler} from "./api";
+import { getAuthStatus, getAuthToken } from "./auth";
 import type { GenerateRequest, GenerateResponse } from "./types";
 import { InputForm } from "./components/InputForm";
 import { ResultView } from "./components/ResultView";
 import { HistoryList } from "./components/HistoryList";
 import { Loading } from "./components/Loading";
+import { LoginForm } from "./components/LoginForm";
 
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,6 +21,24 @@ export default function App() {
   const [historyKey, setHistoryKey] = useState(0);
   // The in-flight run: its job id and an AbortController to stop awaiting it.
   const jobRef = useRef<{ id: string; controller: AbortController } | null>(null);
+
+  useEffect(() => {
+    getAuthStatus()
+      .then(({ required }) => {
+        setAuthRequired(required);
+        setAuthenticated(!required || !!getAuthToken());
+      })
+      .catch(() => {
+        setAuthRequired(false);
+        setAuthenticated(true);
+      })
+      .finally(() => setAuthReady(true));
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setAuthenticated(false));
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   async function handleSubmit(payload: GenerateRequest) {
     setLoading(true);
@@ -86,6 +109,14 @@ export default function App() {
     setRequest(null);
     setError(null);
     setLoading(false);
+  }
+
+  if (!authReady) {
+    return null;
+  }
+
+  if (authRequired && !authenticated) {
+    return <LoginForm onSuccess={() => setAuthenticated(true)} />;
   }
 
   return (

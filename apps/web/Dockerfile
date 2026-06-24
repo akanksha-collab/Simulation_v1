@@ -12,13 +12,13 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile
+  pnpm install --frozen-lockfile
 
 FROM deps AS build
 COPY . .
 RUN pnpm --filter @simulation/web build
 
-# runtime — non-root nginx (uid 101). The image's entrypoint runs envsubst over
+# runtime non-root nginx (uid 101). The image's entrypoint runs envsubst over
 # /etc/nginx/templates/*.template at startup; the filter limits substitution to
 # our two vars so nginx's own $variables are left intact.
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
