@@ -73,7 +73,13 @@ export function streamGenerate(
   onLog?: (line: string) => void
 ): Promise<GenerateResponse> {
   return new Promise((resolve, reject) => {
-    const source = new EventSource(`/api/generate/${jobId}/events`);
+    // EventSource can't set an Authorization header, so when auth is enabled we
+    // pass the token as a query param (the server accepts it for this route).
+    const token = getAuthToken();
+    const url = `/api/generate/${jobId}/events${
+      token ? `?token=${encodeURIComponent(token)}` : ""
+    }`;
+    const source = new EventSource(url);
 
     function onAbort() {
       source.close();

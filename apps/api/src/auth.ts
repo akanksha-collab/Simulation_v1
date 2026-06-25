@@ -33,13 +33,16 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
 
+  // Prefer the Authorization header. Fall back to a `?token=` query param for the
+  // SSE stream: the browser's EventSource API cannot set request headers, so a
+  // query token is its only way to authenticate.
   const header = req.headers.authorization;
-  if (!header?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
+  const token = header?.startsWith("Bearer ")
+    ? header.slice("Bearer ".length)
+    : typeof req.query.token === "string"
+      ? req.query.token
+      : "";
 
-  const token = header.slice("Bearer ".length);
   if (!isValidToken(token)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
