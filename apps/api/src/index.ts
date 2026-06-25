@@ -10,6 +10,7 @@ import {
   generateRequestSchema,
   loginRequestSchema,
   simulateRequestSchema,
+  type GenerateRequest,
 } from "./schemas.js";
 import { isAuthEnabled, issueToken, requireAuth } from "./auth.js";
 import { generatePersonas } from "./generate.js";
