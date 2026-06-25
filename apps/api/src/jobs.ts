@@ -115,6 +115,20 @@ export function isJobCancelled(id: string): boolean {
   return jobs.get(id)?.status === "cancelled";
 }
 
+/**
+ * A job's current outcome, read straight from the registry. Used as a fallback
+ * for the SSE stream: if the terminal `done`/`error` frame is dropped in transit,
+ * the client fetches this to recover the result (the finished job is retained for
+ * RETAIN_AFTER_FINISH_MS). Returns null for an unknown/expired job.
+ */
+export function getJobOutcome(
+  id: string
+): { status: JobStatus; result?: unknown; error?: string } | null {
+  const job = jobs.get(id);
+  if (!job) return null;
+  return { status: job.status, result: job.result, error: job.error };
+}
+
 /** Mark a job done, push the result to any open streams, and end them. */
 export function finishJob(id: string, result: unknown): void {
   const job = jobs.get(id);

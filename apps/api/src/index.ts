@@ -26,6 +26,7 @@ import {
   cancelJob,
   isJobCancelled,
   getJobSignal,
+  getJobOutcome,
   publishLog,
   getJobLogs,
 } from "./jobs.js";
@@ -98,6 +99,15 @@ app.get("/api/generate/:id/events", (req, res) => {
   if (!subscribe(req.params.id, res)) {
     res.status(404).json({ error: "Job not found" });
   }
+});
+
+// Fallback outcome fetch for the SSE stream: if the terminal `done`/`error`
+// frame is dropped in transit, the client polls this to recover the result. The
+// finished job is retained in memory for a few minutes after completion.
+app.get("/api/generate/:id/result", (req, res) => {
+  const outcome = getJobOutcome(req.params.id);
+  if (!outcome) return res.status(404).json({ error: "Job not found" });
+  res.json(outcome);
 });
 
 // Stop a running job. The result is discarded and never persisted, so nothing

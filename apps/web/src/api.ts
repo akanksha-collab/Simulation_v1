@@ -81,9 +81,21 @@ export function streamGenerate(
     }`;
     const source = new EventSource(url);
 
-    function onAbort() {
+    // Guard against settling twice: the `done`/`error` events and the
+    // connection-error fallback below can race to finish this promise.
+    let settled = false;
+    function finish(fn: () => void) {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
       source.close();
-      reject(new DOMException("Generation stopped by user.", "AbortError"));
+      fn();
+    }
+
+    function onAbort() {
+      finish(() =>
+        reject(new DOMException("Generation stopped by user.", "AbortError"))
+      );
     }
 
     // Let the caller stop awaiting the result (e.g. the user hit Stop).
@@ -102,29 +114,63 @@ export function streamGenerate(
     });
 
     source.addEventListener("done", (e) => {
-      signal?.removeEventListener("abort", onAbort);
-      source.close();
       try {
-        resolve(JSON.parse((e as MessageEvent).data) as GenerateResponse);
+        const result = JSON.parse((e as MessageEvent).data) as GenerateResponse;
+        finish(() => resolve(result));
       } catch {
-        reject(new Error("Received a malformed result from the server."));
+        finish(() =>
+          reject(new Error("Received a malformed result from the server."))
+        );
       }
     });
 
     source.addEventListener("error", (e) => {
       // A server-sent `error` event carries data; a transport-level error does
-      // not (EventSource will auto-reconnect on those, so we leave it open).
+      // not. EventSource auto-reconnects on transport errors, but the server
+      // ends the stream right after the final `done`/`error` frame — and that
+      // frame can be dropped in transit — so on a connectionless error we fall
+      // back to fetching the job's outcome directly rather than waiting forever.
       const data = (e as MessageEvent).data;
-      if (!data) return;
-      signal?.removeEventListener("abort", onAbort);
-      source.close();
+      if (!data) {
+        if (settled) return;
+        getJobResult(jobId)
+          .then((outcome) => {
+            if (outcome.status === "done" && outcome.result) {
+              finish(() => resolve(outcome.result as GenerateResponse));
+            } else if (outcome.status === "error") {
+              finish(() => reject(new Error(outcome.error || "Generation failed.")));
+            }
+            // Still running (or unknown): leave the stream to auto-reconnect.
+          })
+          .catch(() => {
+            /* fallback failed — leave EventSource to keep reconnecting */
+          });
+        return;
+      }
       try {
-        reject(new Error((JSON.parse(data) as { message: string }).message));
+        const message = (JSON.parse(data) as { message: string }).message;
+        finish(() => reject(new Error(message)));
       } catch {
-        reject(new Error("Generation failed."));
+        finish(() => reject(new Error("Generation failed.")));
       }
     });
   });
+}
+
+/**
+ * Fetch a job's outcome directly (fallback for a dropped terminal SSE frame).
+ * The server retains a finished job's result in memory for a few minutes.
+ */
+export async function getJobResult(
+  jobId: string
+): Promise<{ status: string; result?: GenerateResponse; error?: string }> {
+  const res = await apiFetch(`/api/generate/${jobId}/result`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return (await res.json()) as {
+    status: string;
+    result?: GenerateResponse;
+    error?: string;
+  };
 }
 
 /**
@@ -132,7 +178,7 @@ export function streamGenerate(
  * this run is ever written to the database.
  */
 export async function cancelGenerate(jobId: string): Promise<void> {
-  const res = await fetch(`/api/generate/${jobId}/cancel`, { method: "POST" });
+  const res = await apiFetch(`/api/generate/${jobId}/cancel`, { method: "POST" });
   // A 404 just means the job already finished or expired — nothing to stop.
   if (!res.ok && res.status !== 404) throw new Error(await parseError(res));
 }
@@ -154,6 +200,6 @@ export async function getRun(id: string): Promise<SavedRun> {
 
 /** History: delete a saved run by id. */
 export async function deleteRun(id: string): Promise<void> {
-  const res = await fetch(`/api/runs/${id}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/runs/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseError(res));
 }

@@ -13,6 +13,9 @@ export default function App() {
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Distinct from `loading`: opening a saved run shows a lightweight indicator,
+  // not the time-based generation pipeline progress.
+  const [opening, setOpening] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GenerateResponse | null>(null);
@@ -91,7 +94,10 @@ export default function App() {
     // Abandon any in-flight run so its late stream can't overwrite this one.
     jobRef.current?.controller.abort();
     jobRef.current = null;
-    setLoading(true);
+    // A saved run is already finished — show a light indicator while it loads,
+    // not the generation pipeline progress.
+    setLoading(false);
+    setOpening(true);
     setError(null);
     setData(null);
     // Clear any logs from a prior in-session run; the saved run's own logs (if
@@ -106,7 +112,7 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      setOpening(false);
     }
   }
 
@@ -119,6 +125,7 @@ export default function App() {
     setError(null);
     setLogs([]);
     setLoading(false);
+    setOpening(false);
   }
 
   if (!authReady) {
@@ -151,10 +158,16 @@ export default function App() {
 
         <main className="app">
           {loading && <Loading onStop={handleStop} stopping={stopping} logs={logs} />}
-          {!loading && data && (
+          {opening && (
+            <section className="card opening-card" aria-live="polite" aria-busy="true">
+              <span className="spinner" aria-hidden="true" />
+              <span>Loading saved run&hellip;</span>
+            </section>
+          )}
+          {!loading && !opening && data && (
             <ResultView data={data} request={request} onReset={reset} logs={logs} />
           )}
-          {!loading && !data && (
+          {!loading && !opening && !data && (
             <InputForm onSubmit={handleSubmit} error={error} />
           )}
         </main>
