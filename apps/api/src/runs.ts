@@ -30,6 +30,8 @@ export interface RunDocument {
   simulationError?: string;
   report: ReportPayload | null;
   reportError?: string;
+  /** Server progress logs captured during the run (for the ⓘ panel in History). */
+  logs?: string[];
   summary: RunSummary;
 }
 

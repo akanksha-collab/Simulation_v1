@@ -69,7 +69,8 @@ export async function startGenerate(
  */
 export function streamGenerate(
   jobId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLog?: (line: string) => void
 ): Promise<GenerateResponse> {
   return new Promise((resolve, reject) => {
     const source = new EventSource(`/api/generate/${jobId}/events`);
@@ -84,6 +85,15 @@ export function streamGenerate(
       if (signal.aborted) return onAbort();
       signal.addEventListener("abort", onAbort, { once: true });
     }
+
+    // Live progress lines mirrored from the server's terminal logs.
+    source.addEventListener("log", (e) => {
+      try {
+        onLog?.((JSON.parse((e as MessageEvent).data) as { line: string }).line);
+      } catch {
+        /* ignore a malformed log frame — it never blocks the result */
+      }
+    });
 
     source.addEventListener("done", (e) => {
       signal?.removeEventListener("abort", onAbort);

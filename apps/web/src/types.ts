@@ -169,6 +169,8 @@ export interface GenerateResponse {
   report?: ReportPayload | null;
   /** Set when the auto-run report failed; personas + simulation still returned. */
   reportError?: string;
+  /** Server progress logs captured during the run (shown behind the ⓘ button). */
+  logs?: string[];
 }
 
 export interface GenerateRequest {

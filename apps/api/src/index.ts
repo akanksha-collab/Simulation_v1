@@ -26,6 +26,8 @@ import {
   cancelJob,
   isJobCancelled,
   getJobSignal,
+  publishLog,
+  getJobLogs,
 } from "./jobs.js";
 
 const app = express();
@@ -111,14 +113,23 @@ app.post("/api/generate/:id/cancel", (req, res) => {
 /** Runs the full pipeline for a job, then resolves it via the job registry. */
 async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<void> {
   const signal = getJobSignal(jobId);
+  // Mirror terminal milestone logs to the job's SSE stream so the browser's
+  // live log panel sees them alongside the per-stage [generate/simulate/report]
+  // progress lines.
+  const emit = (line: string) => {
+    logger.info(line);
+    publishLog(jobId, line);
+  };
   try {
-    const { result, meta } = await generatePersonas(data, signal);
+    const { result, meta } = await generatePersonas(data, signal, (l) =>
+      publishLog(jobId, l)
+    );
 
     // Auto-start the persona simulation on the freshly generated personas.
     // Logs stream to the terminal under the [simulate +Xs] prefix. A simulation
     // failure does not fail the run — the (already paid-for) personas are still
     // returned, with the error surfaced under `simulationError`.
-    logger.info(
+    emit(
       `[server] generation complete (${result.personas.length} personas) — auto-starting simulation`
     );
     let simulation: Awaited<ReturnType<typeof simulate>> | null = null;
@@ -130,7 +141,8 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
           personas: result.personas,
           questions: result.questionsToAskPersonas,
         },
-        signal
+        signal,
+        (l) => publishLog(jobId, l)
       );
     } catch (err) {
       simulationError = err instanceof Error ? err.message : String(err);
@@ -150,7 +162,7 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
     let report: Awaited<ReturnType<typeof generateReport>> | null = null;
     let reportError: string | undefined;
     if (simulation && simulation.result.responses.length > 0) {
-      logger.info("[server] simulation complete — auto-starting report");
+      emit("[server] simulation complete — auto-starting report");
       try {
         report = await generateReport(
           {
@@ -161,7 +173,8 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
             researchSummary: result.researchSummary,
             responses: simulation.result.responses,
           },
-          signal
+          signal,
+          (l) => publishLog(jobId, l)
         );
       } catch (err) {
         reportError = err instanceof Error ? err.message : String(err);
@@ -179,6 +192,11 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
     // Persist the full run (best-effort). A save failure must not fail the run —
     // the personas/simulation/report are already paid for and returned
     // regardless; we just won't have it in History.
+    // Snapshot the progress logs (including the "saved" line we're about to emit)
+    // so they persist with the run and the ⓘ panel works for History too.
+    emit("[server] all stages complete — saving run");
+    const logs = getJobLogs(jobId);
+
     let id: string | undefined;
     try {
       id = await saveRun({
@@ -189,8 +207,9 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
         simulationError,
         report: report ?? null,
         reportError,
+        logs,
       });
-      logger.info(`[server] run saved to MongoDB (id=${id})`);
+      emit(`[server] run saved to MongoDB (id=${id})`);
     } catch (err) {
       logger.warn({ err }, "[server] failed to save run to MongoDB");
     }
@@ -203,6 +222,7 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
       simulationError,
       report: report ?? null,
       reportError,
+      logs,
     });
   } catch (err) {
     // An abort is an expected user stop, not a failure. failJob no-ops on a

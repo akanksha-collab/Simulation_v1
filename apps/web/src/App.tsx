@@ -17,6 +17,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GenerateResponse | null>(null);
   const [request, setRequest] = useState<GenerateRequest | null>(null);
+  // Live server progress logs for the in-flight run (shown behind the ⓘ button).
+  const [logs, setLogs] = useState<string[]>([]);
   // Bumped after each save so the sidebar History list refetches.
   const [historyKey, setHistoryKey] = useState(0);
   // The in-flight run: its job id and an AbortController to stop awaiting it.
@@ -45,11 +47,14 @@ export default function App() {
     setError(null);
     setData(null);
     setRequest(payload);
+    setLogs([]);
     const controller = new AbortController();
     try {
       const jobId = await startGenerate(payload);
       jobRef.current = { id: jobId, controller };
-      const res = await streamGenerate(jobId, controller.signal);
+      const res = await streamGenerate(jobId, controller.signal, (line) =>
+        setLogs((prev) => [...prev, line])
+      );
       // Ignore a late result if this job is no longer the active one (the user
       // opened a saved run or reset while it was still streaming).
       if (jobRef.current?.controller !== controller) return;
@@ -89,11 +94,15 @@ export default function App() {
     setLoading(true);
     setError(null);
     setData(null);
+    // Clear any logs from a prior in-session run; the saved run's own logs (if
+    // any) are restored below once it loads.
+    setLogs([]);
     try {
       const run = await getRun(id);
       // A saved run already matches the GenerateResponse shape the views render.
       setData(run);
       setRequest(run.request);
+      setLogs(run.logs ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -108,6 +117,7 @@ export default function App() {
     setData(null);
     setRequest(null);
     setError(null);
+    setLogs([]);
     setLoading(false);
   }
 
@@ -140,9 +150,9 @@ export default function App() {
         </aside>
 
         <main className="app">
-          {loading && <Loading onStop={handleStop} stopping={stopping} />}
+          {loading && <Loading onStop={handleStop} stopping={stopping} logs={logs} />}
           {!loading && data && (
-            <ResultView data={data} request={request} onReset={reset} />
+            <ResultView data={data} request={request} onReset={reset} logs={logs} />
           )}
           {!loading && !data && (
             <InputForm onSubmit={handleSubmit} error={error} />

@@ -29,10 +29,12 @@ export interface SimulateMeta {
   concurrency: number;
 }
 
-function makeLogger(startedAt: number) {
+function makeLogger(startedAt: number, onLog?: (line: string) => void) {
   return (msg: string) => {
     const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
-    logger.info(`[simulate +${secs}s] ${msg}`);
+    const line = `[simulate +${secs}s] ${msg}`;
+    logger.info(line);
+    onLog?.(line);
   };
 }
 
@@ -116,12 +118,13 @@ async function withConcurrency<T>(
 
 export async function simulate(
   req: SimulateRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLog?: (line: string) => void
 ): Promise<{ result: SimulateResult; meta: SimulateMeta }> {
   assertOpenAIConfigured();
 
   const startedAt = Date.now();
-  const log = makeLogger(startedAt);
+  const log = makeLogger(startedAt, onLog);
   const tracing = config.langfuse.enabled;
   const concurrency = Math.max(1, config.simulateConcurrency);
 

@@ -35,10 +35,12 @@ export interface ReportMeta {
   basis: number;
 }
 
-function makeLogger(startedAt: number) {
+function makeLogger(startedAt: number, onLog?: (line: string) => void) {
   return (msg: string) => {
     const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
-    logger.info(`[report +${secs}s] ${msg}`);
+    const line = `[report +${secs}s] ${msg}`;
+    logger.info(line);
+    onLog?.(line);
   };
 }
 
@@ -167,10 +169,11 @@ function validateReport(json: unknown): string | null {
 
 export async function generateReport(
   input: ReportInput,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLog?: (line: string) => void
 ): Promise<{ result: ReportResult; meta: ReportMeta }> {
   const startedAt = Date.now();
-  const log = makeLogger(startedAt);
+  const log = makeLogger(startedAt, onLog);
   const tracing = config.langfuse.enabled;
 
   const breakdown = computeSentimentBreakdown(input.responses);

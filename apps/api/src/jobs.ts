@@ -27,10 +27,15 @@ interface Job {
   listeners: Set<Response>;
   /** Aborts the in-flight pipeline (LLM calls included) when the job is cancelled. */
   controller: AbortController;
+  /** Recent progress log lines, replayed to a late/reconnecting stream. */
+  logs: string[];
 }
 
 // Heartbeat cadence — comfortably under a 60s proxy idle timeout.
 const HEARTBEAT_MS = 20_000;
+// Cap the per-job log buffer so a long run can't grow memory without bound; a
+// late-connecting stream still gets the most recent slice.
+const MAX_LOGS = 500;
 // Keep a finished job around this long so a late or reconnecting EventSource can
 // still pick up the result, then drop it to free memory.
 const RETAIN_AFTER_FINISH_MS = 5 * 60_000;
@@ -45,8 +50,22 @@ export function createJob(): string {
     status: "running",
     listeners: new Set(),
     controller: new AbortController(),
+    logs: [],
   });
   return id;
+}
+
+/**
+ * Push a progress log line to a job: buffer it (capped) and stream it to every
+ * open listener as a `log` SSE event. No-op for an unknown job. This is what
+ * surfaces the terminal's [generate +Xs] progress in the browser, live.
+ */
+export function publishLog(id: string, line: string): void {
+  const job = jobs.get(id);
+  if (!job) return;
+  job.logs.push(line);
+  if (job.logs.length > MAX_LOGS) job.logs.shift();
+  for (const res of job.listeners) sendEvent(res, "log", { line });
 }
 
 /**
@@ -55,6 +74,11 @@ export function createJob(): string {
  */
 export function getJobSignal(id: string): AbortSignal | undefined {
   return jobs.get(id)?.controller.signal;
+}
+
+/** A copy of the progress lines logged so far, for persisting with the saved run. */
+export function getJobLogs(id: string): string[] {
+  return [...(jobs.get(id)?.logs ?? [])];
 }
 
 function sendEvent(res: Response, event: string, data: unknown): void {
@@ -157,6 +181,8 @@ export function subscribe(id: string, res: Response): boolean {
 
   // Still running: flush a first byte now, then keep the connection warm.
   res.write(": connected\n\n");
+  // Replay progress logged so far so a late/reconnecting stream isn't blank.
+  for (const line of job.logs) sendEvent(res, "log", { line });
   job.listeners.add(res);
   const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
 

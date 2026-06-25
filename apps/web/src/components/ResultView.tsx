@@ -15,13 +15,16 @@ interface Props {
   data: GenerateResponse;
   request?: GenerateRequest | null;
   onReset: () => void;
+  /** Live server logs captured during this run (empty for runs opened from History). */
+  logs?: string[];
 }
 
-export function ResultView({ data, request, onReset }: Props) {
+export function ResultView({ data, request, onReset, logs = [] }: Props) {
   const { result, meta, simulation, simulationError, report, reportError } = data;
   // The report is the headline deliverable — default to it when present.
   const [tab, setTab] = useState<Tab>(report ? "report" : "simulation");
   const [showDetails, setShowDetails] = useState(false);
+  const [showLogs, setShowLogs] = useState(false);
 
   const simCount = simulation?.result.responses.length;
   const tabs: { id: Tab; label: string; count?: number }[] = [
@@ -72,6 +75,20 @@ export function ResultView({ data, request, onReset }: Props) {
           )}
         </div>
 
+        {logs.length > 0 && (
+          <button
+            type="button"
+            className={`log-toggle${showLogs ? " is-active" : ""}`}
+            aria-expanded={showLogs}
+            aria-label={showLogs ? "Hide run logs" : "Show run logs"}
+            title="Show server logs from this run"
+            onClick={() => setShowLogs((v) => !v)}
+          >
+            ⓘ
+            <span className="log-toggle-count">{logs.length}</span>
+          </button>
+        )}
+
         <button
           className="btn btn-primary"
           onClick={() => {
@@ -84,6 +101,16 @@ export function ResultView({ data, request, onReset }: Props) {
           Download PDF
         </button>
       </div>
+
+      {showLogs && logs.length > 0 && (
+        <div className="log-panel" role="log">
+          {logs.map((line, i) => (
+            <div key={i} className="log-line">
+              {line}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="tabs" role="tablist">
         {tabs.map((t) => (

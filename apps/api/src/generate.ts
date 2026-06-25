@@ -34,11 +34,17 @@ export interface GenerateMeta {
   batches: number;
 }
 
-/** Timestamped progress logger, relative to the start of a generation run. */
-function makeLogger(startedAt: number) {
+/**
+ * Timestamped progress logger, relative to the start of a generation run. Lines
+ * go to the terminal and, if an `onLog` sink is supplied, to the browser too
+ * (the SSE stream) so progress is visible live in the UI.
+ */
+function makeLogger(startedAt: number, onLog?: (line: string) => void) {
   return (msg: string) => {
     const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
-    logger.info(`[generate +${secs}s] ${msg}`);
+    const line = `[generate +${secs}s] ${msg}`;
+    logger.info(line);
+    onLog?.(line);
   };
 }
 
@@ -163,10 +169,11 @@ function validatePersonaBatch(json: unknown): string | null {
 
 export async function generatePersonas(
   req: GenerateRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLog?: (line: string) => void
 ): Promise<{ result: PersonaResult; meta: GenerateMeta }> {
   const startedAt = Date.now();
-  const log = makeLogger(startedAt);
+  const log = makeLogger(startedAt, onLog);
   const tracing = config.langfuse.enabled;
 
   log(

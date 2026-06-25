@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Phased progress for the single (non-streaming) /api/generate call.
@@ -38,10 +38,14 @@ interface Props {
   onStop?: () => void;
   /** True while the stop request is in flight (disables the button). */
   stopping?: boolean;
+  /** Live server progress lines, streamed over SSE. */
+  logs?: string[];
 }
 
-export function Loading({ onStop, stopping }: Props) {
+export function Loading({ onStop, stopping, logs = [] }: Props) {
   const [elapsed, setElapsed] = useState(0);
+  const [showLogs, setShowLogs] = useState(false);
+  const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const start = performance.now();
@@ -50,6 +54,11 @@ export function Loading({ onStop, stopping }: Props) {
     }, 250);
     return () => clearInterval(id);
   }, []);
+
+  // Keep the newest line in view as logs stream in (only while the panel is open).
+  useEffect(() => {
+    if (showLogs) logEndRef.current?.scrollIntoView({ block: "end" });
+  }, [logs, showLogs]);
 
   // Index of the phase currently in progress (clamped to the last one).
   const activeIndex = Math.min(
@@ -71,7 +80,33 @@ export function Loading({ onStop, stopping }: Props) {
       <div className="loading-head">
         <h2>{PHASES[current].label}&hellip;</h2>
         <span className="loading-timer">{timer}</span>
+        <button
+          type="button"
+          className={`log-toggle${showLogs ? " is-active" : ""}`}
+          onClick={() => setShowLogs((s) => !s)}
+          aria-expanded={showLogs}
+          aria-label={showLogs ? "Hide live logs" : "Show live logs"}
+          title="Show live server logs"
+        >
+          ⓘ
+          {logs.length > 0 && <span className="log-toggle-count">{logs.length}</span>}
+        </button>
       </div>
+
+      {showLogs && (
+        <div className="log-panel" role="log" aria-live="polite">
+          {logs.length === 0 ? (
+            <p className="log-empty">Waiting for the first server log&hellip;</p>
+          ) : (
+            logs.map((line, i) => (
+              <div key={i} className="log-line">
+                {line}
+              </div>
+            ))
+          )}
+          <div ref={logEndRef} />
+        </div>
+      )}
       <p className="loading-sub">{PHASES[current].sub}</p>
 
       <div className="progress-track">
