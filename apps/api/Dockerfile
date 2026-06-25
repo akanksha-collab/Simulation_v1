@@ -19,9 +19,15 @@ FROM deps AS build
 COPY . .
 RUN pnpm --filter @simulation/api build
 
-# deploy — self-contained dir (prod deps + compiled dist) at /app
+# deploy — self-contained dir (prod deps + compiled dist) at /app.
+# package-import-method=copy forces real file copies instead of pnpm's default
+# store hardlinks. Otherwise byte-identical files deduped across packages (e.g.
+# @anthropic-ai/sdk and openai both ship an identical resources/beta.d.mts) share
+# one inode, Docker encodes the second path as a hardlink in the layer tar, and
+# containerd's overlayfs snapshotter intermittently fails to materialise it on the
+# target host ("failed to extract layer ... link ...: no such file or directory").
 FROM build AS deploy
-RUN pnpm --filter @simulation/api deploy --prod --legacy /app
+RUN npm_config_package_import_method=copy pnpm --filter @simulation/api deploy --prod --legacy /app
 
 # runtime — small, non-root
 FROM node:22-bookworm-slim AS runtime
