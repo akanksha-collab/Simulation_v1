@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { startGenerate, streamGenerate, getRun, cancelGenerate ,setUnauthorizedHandler} from "./api";
 import { getAuthStatus, getAuthToken } from "./auth";
 import type { GenerateRequest, GenerateResponse } from "./types";

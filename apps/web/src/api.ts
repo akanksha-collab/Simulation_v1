@@ -45,9 +45,9 @@ async function apiFetch(input: RequestInfo, init?: RequestInit): Promise<Respons
   return res;
 }
 
-export async function postGenerate(
+export async function startGenerate(
   payload: GenerateRequest
-): Promise<GenerateResponse> {
+): Promise<string> {
   const res = await apiFetch("/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

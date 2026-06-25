@@ -1450,7 +1450,7 @@ textarea:focus,
 /* Reveal the delete affordance on hover/focus; keep it visible while deleting. */
 .history-delete {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   right: 8px;
   display: inline-flex;
   align-items: center;
