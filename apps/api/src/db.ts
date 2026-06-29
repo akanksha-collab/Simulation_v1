@@ -1,4 +1,4 @@
-import { MongoClient, type Db, type Collection } from "mongodb";
+import { MongoClient, GridFSBucket, type Db, type Collection } from "mongodb";
 import { config } from "./config.js";
 import { logger } from "./logger.js";
 import type { RunDocument } from "./runs.js";
@@ -42,4 +42,17 @@ export async function connectDb(): Promise<Db> {
 export async function getRunsCollection(): Promise<Collection<RunDocument>> {
   const database = await connectDb();
   return database.collection<RunDocument>("runs");
+}
+
+// Cached GridFS bucket for uploaded media (videos/images/docs). Stored in
+// GridFS rather than inline on the run doc because files can be up to 100MB,
+// well over the 16MB BSON document limit.
+let filesBucket: GridFSBucket | null = null;
+
+export async function getFilesBucket(): Promise<GridFSBucket> {
+  const database = await connectDb();
+  if (!filesBucket) {
+    filesBucket = new GridFSBucket(database, { bucketName: "uploads" });
+  }
+  return filesBucket;
 }

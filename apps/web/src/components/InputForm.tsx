@@ -22,6 +22,41 @@ const EXAMPLE: GenerateRequest = {
 const ACCEPT =
   "image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json";
 
+// MIME types the server accepts beyond the image/*, video/*, text/* prefixes.
+// Mirrors isAllowedUpload() in apps/api/src/index.ts.
+const ALLOWED_MIME = new Set([
+  "application/pdf",
+  "application/json",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
+  "application/vnd.ms-excel", // .xls
+]);
+
+// Fallback for browsers that report an empty MIME (common for .md/.csv/.txt).
+const ALLOWED_EXT = new Set([
+  ".pdf", ".json", ".docx", ".xlsx", ".xls",
+  ".csv", ".txt", ".md", ".tsv", ".log",
+]);
+
+// Per-file size cap. Mirrors MEDIA_MAX_FILE_MB on the server (apps/api/src/
+// config.ts) so we can warn before a large upload instead of failing the run
+// with a generic 400. Keep in sync if the server default changes.
+const MAX_FILE_MB = 100;
+const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+
+// True when the server would accept this file. The picker's `accept` attribute
+// is only a hint — users can still pick "All files" or drag-drop — so we
+// re-check here and warn instead of letting the whole request 400 on submit.
+function isSupportedFile(file: File): boolean {
+  const mime = file.type;
+  if (mime.startsWith("image/") || mime.startsWith("video/")) return true;
+  if (mime.startsWith("text/")) return true;
+  if (ALLOWED_MIME.has(mime)) return true;
+  const dot = file.name.lastIndexOf(".");
+  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : "";
+  return ALLOWED_EXT.has(ext);
+}
+
 function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -167,18 +202,47 @@ function Field({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const attachable = Boolean(onFiles);
+  const [warning, setWarning] = useState<string | null>(null);
 
   function addFiles(list: FileList | null) {
     if (!list || !onFiles) return;
     const incoming = Array.from(list);
-    // De-dupe by name+size so re-picking the same file doesn't double it.
-    const merged = [...(files ?? [])];
+    // Reject before upload so the server doesn't 400 the whole run: bad type
+    // first, then oversized. A file can only land in one bucket.
+    const supported: File[] = [];
+    const badType: File[] = [];
+    const tooLarge: File[] = [];
     for (const f of incoming) {
-      if (!merged.some((m) => m.name === f.name && m.size === f.size)) {
-        merged.push(f);
-      }
+      if (!isSupportedFile(f)) badType.push(f);
+      else if (f.size > MAX_FILE_BYTES) tooLarge.push(f);
+      else supported.push(f);
     }
-    onFiles(merged);
+    if (supported.length) {
+      // De-dupe by name+size so re-picking the same file doesn't double it.
+      const merged = [...(files ?? [])];
+      for (const f of supported) {
+        if (!merged.some((m) => m.name === f.name && m.size === f.size)) {
+          merged.push(f);
+        }
+      }
+      onFiles(merged);
+    }
+    const messages: string[] = [];
+    if (badType.length) {
+      messages.push(
+        `Unsupported file ${badType.length > 1 ? "types" : "type"}: ${badType
+          .map((f) => f.name)
+          .join(", ")}. Allowed: images, video, PDF, Word, Excel, and text files.`
+      );
+    }
+    if (tooLarge.length) {
+      messages.push(
+        `Over the ${MAX_FILE_MB} MB limit: ${tooLarge
+          .map((f) => `${f.name} (${fmtSize(f.size)})`)
+          .join(", ")}.`
+      );
+    }
+    setWarning(messages.length ? messages.join(" ") : null);
     if (inputRef.current) inputRef.current.value = "";
   }
 
@@ -239,6 +303,11 @@ function Field({
                 </span>
               ))}
             </div>
+          )}
+          {warning && (
+            <span className="field-warning" role="alert">
+              {warning}
+            </span>
           )}
         </>
       )}

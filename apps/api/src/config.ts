@@ -32,6 +32,25 @@ function positiveNumber(name: string, fallback: string): number {
 export const config = {
   anthropicApiKey: required("ANTHROPIC_API_KEY"),
   model: "claude-sonnet-4-6",
+  // Output-token ceiling for every Anthropic call, set to the model's full
+  // supported output (Sonnet 4.6 = 64000). These calls all stream, so a high
+  // ceiling carries no HTTP-timeout risk — it's purely a guard against the model
+  // truncating a large structured tool input mid-JSON (the max_tokens failure
+  // that killed research-synthesis). max_tokens is a ceiling, not a target: the
+  // model still stops naturally at end_turn. Keep this at the model's max if you
+  // change `model` above.
+  maxOutputTokens: Number(optional("MAX_OUTPUT_TOKENS", "64000")),
+
+  // Phase-1 research output budgets. Deliberately well below maxOutputTokens:
+  // phase-1 latency is dominated by output-token generation, not by the
+  // (server-side) web searches, which finish in seconds. The scout budget must
+  // hold BOTH its adaptive thinking and the resulting brief — sized for real
+  // psychographic depth without returning to the 64k ceiling that caused the
+  // multi-minute stall. The synthesis budget is generous headroom for a rich
+  // 10-14 archetype foundation (~3-4k tokens), there only to stop a degenerate
+  // runaway from filling 64k and truncating mid-JSON (then retrying the budget).
+  researchScoutMaxTokens: 8000,
+  researchSynthesisMaxTokens: 12000,
 
   // Persona simulation provider (OpenAI-compatible). Defaults to Groq serving
   // the open-weight gpt-oss-120b. The key is optional at boot so the

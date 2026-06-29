@@ -1,5 +1,6 @@
 import { ObjectId, type OptionalId } from "mongodb";
-import { getRunsCollection } from "./db.js";
+import { getRunsCollection, getFilesBucket } from "./db.js";
+import { logger } from "./logger.js";
 import type { GenerateRequest, PersonaResult } from "./schemas.js";
 import type { generatePersonas } from "./generate.js";
 import type { simulate } from "./simulate.js";
@@ -109,6 +110,27 @@ export async function listRuns(limit = 50): Promise<RunListItem[]> {
 export async function deleteRun(id: string): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
   const collection = await getRunsCollection();
+
+  // Remove any uploaded media this run owns so deleting it doesn't orphan blobs
+  // in GridFS. Best-effort: a missing/failed delete must not block the run delete.
+  const doc = await collection.findOne(
+    { _id: new ObjectId(id) },
+    { projection: { "extraction.attachments.fileId": 1 } }
+  );
+  const fileIds = (doc?.extraction?.attachments ?? [])
+    .map((a) => a.fileId)
+    .filter((f): f is string => !!f && ObjectId.isValid(f));
+  if (fileIds.length > 0) {
+    const bucket = await getFilesBucket();
+    await Promise.all(
+      fileIds.map((f) =>
+        bucket
+          .delete(new ObjectId(f))
+          .catch((err) => logger.warn({ err }, `[runs] failed to delete GridFS file ${f}`))
+      )
+    );
+  }
+
   const res = await collection.deleteOne({ _id: new ObjectId(id) });
   return res.deletedCount > 0;
 }

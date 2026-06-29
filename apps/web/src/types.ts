@@ -80,8 +80,21 @@ export interface ExtractMeta {
   files: { name: string; type: string; method: "code" | "gemini" }[];
 }
 
+/** One uploaded file: its persisted bytes (GridFS) + the text read from it. */
+export interface ExtractedAttachment {
+  /** GridFS file id; null if the upload failed (no media preview, text only). */
+  fileId: string | null;
+  name: string;
+  type: string;
+  sizeBytes: number;
+  field: "content" | "historicalData";
+  method: "code" | "gemini";
+  text: string;
+}
+
 export interface ExtractPayload {
   meta: ExtractMeta;
+  attachments: ExtractedAttachment[];
 }
 
 export interface SimulationAnswerItem {

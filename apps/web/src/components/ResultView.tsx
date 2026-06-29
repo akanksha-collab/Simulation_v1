@@ -135,7 +135,9 @@ export function ResultView({ data, request, onReset, logs = [] }: Props) {
         {tab === "report" && (
           <ReportPanel report={report} error={reportError} />
         )}
-        {tab === "input" && <InputPanel request={request} />}
+        {tab === "input" && (
+          <InputPanel request={request} extraction={data.extraction} />
+        )}
         {tab === "research" && (
           <div className="research-merged">
             <ResearchPanel

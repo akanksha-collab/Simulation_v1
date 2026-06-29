@@ -173,9 +173,11 @@ export async function downloadReportPdf(
   if (request) {
     d.heading("Inputs");
     inputBlock(d, "Content", request.content);
+    attachmentBlock(d, data, "content", "Content — attached files");
     inputBlock(d, "User goal", request.userGoal);
     inputBlock(d, "Audience questions", request.audienceQuestions);
     inputBlock(d, "Historical data", request.historicalData);
+    attachmentBlock(d, data, "historicalData", "Historical data — attached files");
     inputBlock(d, "Additional instructions", request.additionalInstructions);
   }
 
@@ -315,6 +317,29 @@ function inputBlock(d: Doc, label: string, value?: string) {
   for (const line of text.split(/\r?\n/)) {
     if (line.trim()) d.paragraph(line);
     else d.gap(7);
+  }
+}
+
+// The PDF can't embed playable media, so list each attached file's name and the
+// text the model read out of it — otherwise a file-only input prints blank.
+function attachmentBlock(
+  d: Doc,
+  data: GenerateResponse,
+  field: "content" | "historicalData",
+  label: string
+) {
+  const files = (data.extraction?.attachments ?? []).filter((a) => a.field === field);
+  if (files.length === 0) return;
+  d.heading(label, 2);
+  for (const f of files) {
+    d.paragraph(`${f.name} (${f.type || "file"})`, { bold: true });
+    const text = f.text.trim();
+    if (text) {
+      for (const line of text.split(/\r?\n/)) {
+        if (line.trim()) d.paragraph(line);
+        else d.gap(7);
+      }
+    }
   }
 }
 

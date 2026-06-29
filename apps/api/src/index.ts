@@ -24,10 +24,12 @@ import {
   type Attachment,
   type AttachmentField,
   type ExtractPayload,
+  type ExtractedAttachment,
 } from "./extract.js";
 import { simulate } from "./simulate.js";
 import { generateReport } from "./report.js";
-import { connectDb } from "./db.js";
+import { connectDb, getFilesBucket } from "./db.js";
+import { ObjectId } from "mongodb";
 import { saveRun, listRuns, getRun, deleteRun } from "./runs.js";
 import {
   createJob,
@@ -150,6 +152,31 @@ function collectAttachments(req: express.Request): Attachment[] {
   return out;
 }
 
+/**
+ * Stream one attachment's bytes from its temp path into GridFS and resolve with
+ * the new file id. Best-effort: a failure returns null so the run still
+ * completes (the extracted text is shown without a media preview).
+ */
+async function persistAttachment(file: Attachment): Promise<string | null> {
+  try {
+    const bucket = await getFilesBucket();
+    const fileId = await new Promise<ObjectId>((resolve, reject) => {
+      const upload = bucket.openUploadStream(file.originalName, {
+        metadata: { mimeType: file.mimeType, field: file.field },
+      });
+      fs.createReadStream(file.path)
+        .on("error", reject)
+        .pipe(upload)
+        .on("error", reject)
+        .on("finish", () => resolve(upload.id as ObjectId));
+    });
+    return fileId.toString();
+  } catch (err) {
+    logger.warn({ err }, `[server] failed to persist upload ${file.originalName} to GridFS`);
+    return null;
+  }
+}
+
 /** Best-effort removal of uploaded temp files. */
 async function cleanupAttachments(attachments: Attachment[]): Promise<void> {
   await Promise.all(
@@ -220,6 +247,37 @@ app.get("/api/generate/:id/events", (req, res) => {
   }
 });
 
+// Stream an uploaded file's bytes from GridFS. Used by <video>/<img> tags in
+// the Input tab, which can't set an Authorization header — requireAuth (applied
+// globally above) also accepts the token as a ?token= query param for this.
+app.get("/api/files/:id", async (req, res) => {
+  if (!ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ error: "Invalid file id" });
+  }
+  const fileId = new ObjectId(req.params.id);
+  try {
+    const bucket = await getFilesBucket();
+    const [doc] = await bucket.find({ _id: fileId }).limit(1).toArray();
+    if (!doc) return res.status(404).json({ error: "File not found" });
+
+    const mimeType = (doc.metadata as { mimeType?: string } | undefined)?.mimeType;
+    if (mimeType) res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${doc.filename}"`);
+
+    bucket
+      .openDownloadStream(fileId)
+      .on("error", (err) => {
+        logger.warn({ err }, `[server] failed to stream file ${req.params.id}`);
+        if (!res.headersSent) res.status(404).json({ error: "File not found" });
+        else res.end();
+      })
+      .pipe(res);
+  } catch (err) {
+    logger.warn({ err }, `[server] error serving file ${req.params.id}`);
+    if (!res.headersSent) res.status(500).json({ error: "Failed to serve file" });
+  }
+});
+
 // Fallback outcome fetch for the SSE stream: if the terminal `done`/`error`
 // frame is dropped in transit, the client polls this to recover the result. The
 // finished job is retained in memory for a few minutes after completion.
@@ -264,7 +322,16 @@ async function runGenerateJob(
         publishLog(jobId, l)
       );
       effective = ex.req;
-      extraction = { meta: ex.meta };
+      // Persist each file's bytes to GridFS (aligned by index with the input
+      // attachments) so the original media can be shown back in the report and
+      // in History. Best-effort: a failed upload leaves fileId null.
+      const persisted: ExtractedAttachment[] = await Promise.all(
+        ex.attachments.map(async (att, i) => ({
+          ...att,
+          fileId: await persistAttachment(attachments[i]),
+        }))
+      );
+      extraction = { meta: ex.meta, attachments: persisted };
     }
 
     const { result, meta } = await generatePersonas(effective, signal, (l) =>

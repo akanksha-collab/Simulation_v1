@@ -42,8 +42,26 @@ export interface ExtractMeta {
   files: { name: string; type: string; method: "code" | "gemini" }[];
 }
 
+/**
+ * One uploaded file, with the text we extracted/described from it and a pointer
+ * to its persisted bytes in GridFS. Rendered back in the Input tab so the user
+ * sees the original media plus what the model read out of it.
+ */
+export interface ExtractedAttachment {
+  /** GridFS file id; filled in by index.ts after upload (null if it failed). */
+  fileId: string | null;
+  name: string;
+  type: string;
+  sizeBytes: number;
+  field: AttachmentField;
+  method: "code" | "gemini";
+  /** The extracted (parsed) or vision-described text for this file. */
+  text: string;
+}
+
 export interface ExtractPayload {
   meta: ExtractMeta;
+  attachments: ExtractedAttachment[];
 }
 
 const FIELD_LABELS: Record<AttachmentField, string> = {
@@ -205,7 +223,11 @@ export async function runExtraction(
   attachments: Attachment[],
   signal?: AbortSignal,
   onLog?: (line: string) => void
-): Promise<{ req: GenerateRequest; meta: ExtractMeta }> {
+): Promise<{
+  req: GenerateRequest;
+  meta: ExtractMeta;
+  attachments: ExtractedAttachment[];
+}> {
   const startedAt = Date.now();
   const log = (msg: string) => {
     const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
@@ -297,5 +319,17 @@ export async function runExtraction(
       `${(meta.elapsedMs / 1000).toFixed(1)}s, $${meta.costUsd}`
   );
 
-  return { req: enriched, meta };
+  // Per-file descriptors for the Input tab. fileId is filled in by the caller
+  // after it streams each file's bytes into GridFS.
+  const attachmentsOut: ExtractedAttachment[] = extracted.map((e) => ({
+    fileId: null,
+    name: e.file.originalName,
+    type: e.file.mimeType,
+    sizeBytes: e.file.sizeBytes,
+    field: e.file.field,
+    method: e.method,
+    text: e.text,
+  }));
+
+  return { req: enriched, meta, attachments: attachmentsOut };
 }

@@ -392,6 +392,14 @@ body {
   color: var(--muted);
   font-size: 12.5px;
 }
+.field-warning {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-bd);
+  border-radius: var(--r-sm);
+  padding: 6px 9px;
+  font-size: 12.5px;
+}
 
 /* "+" attach control + file chips (Content & Historical-data fields). */
 .attach-btn {
@@ -550,6 +558,69 @@ textarea:focus,
 .field-value-empty {
   color: var(--muted);
   font-style: italic;
+}
+
+/* Uploaded files shown back under the Content / Historical-data fields. */
+.attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.attachment {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 11px 13px;
+  background: var(--surface-2, #f7f7f8);
+}
+.attachment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.attachment-name {
+  font-weight: 600;
+  word-break: break-all;
+}
+.attachment-meta {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.attachment-media {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--r-sm);
+  background: #000;
+}
+.attachment-download {
+  display: inline-block;
+  color: var(--accent);
+}
+.attachment-note {
+  margin: 0;
+  font-size: 0.9em;
+}
+.attachment-extract {
+  margin-top: 8px;
+}
+.attachment-extract > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.attachment-extract-body {
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--surface, #fff);
+  border: 1px solid var(--border-strong);
+  white-space: pre-wrap;
+  font-size: 0.92em;
+  max-height: 320px;
+  overflow: auto;
 }
 
 /* ---------------- Loading (phased progress) ---------------- */

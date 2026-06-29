@@ -187,6 +187,7 @@ async function runStructuredTool(
   const maxAttempts = Math.max(1, opts.maxAttempts ?? 3);
   let usage = ZERO;
   let lastError = "";
+  let lastWasTruncation = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     opts.signal?.throwIfAborted();
@@ -194,14 +195,20 @@ async function runStructuredTool(
       { role: "user", content: opts.userText },
     ];
     if (attempt > 1) {
-      messages.push({
-        role: "user",
-        content:
-          `Your previous ${opts.toolName} tool call was rejected: ${lastError}. ` +
+      // A truncation means the model produced TOO MUCH, not the wrong shape — a
+      // generic "be concise" plea just truncates again (the identical-failure
+      // loop). So when the last failure was max_tokens, force a hard shrink:
+      // demand the minimum viable output rather than merely "concise".
+      const fix = lastWasTruncation
+        ? `Your previous ${opts.toolName} call was cut off because the output was FAR ` +
+          `too long. Produce the MINIMUM viable output: the fewest array items allowed, ` +
+          `each string a single short sentence, no elaboration. A small complete result ` +
+          `is required; a large truncated one is useless.`
+        : `Your previous ${opts.toolName} tool call was rejected: ${lastError}. ` +
           `Call ${opts.toolName} again with COMPLETE input that matches the schema ` +
           `exactly (every field present and of the correct type). Keep each field ` +
-          `concise so the whole structure fits within the token limit.`,
-      });
+          `concise so the whole structure fits within the token limit.`;
+      messages.push({ role: "user", content: fix });
     }
 
     const response = await streamToMessage(
@@ -228,9 +235,11 @@ async function runStructuredTool(
 
     if (response.stop_reason === "max_tokens") {
       lastError = "the tool input was truncated (hit max_tokens)";
+      lastWasTruncation = true;
       logger.info(`[${label}] attempt ${attempt}/${maxAttempts}: ${lastError}`);
       continue;
     }
+    lastWasTruncation = false;
 
     const block = response.content.find(
       (b): b is Anthropic.ToolUseBlock =>
@@ -328,12 +337,17 @@ export async function runResearch(
   const scouts = await Promise.all(
     SCOUT_THEMES.map((theme, i) => {
       const params = {
-        // 6000 (not 3000) so the brief text isn't starved: adaptive thinking
-        // plus inline web_search results consume the output budget first, and a
-        // scout that runs out mid-thinking returns no text block at all — which
-        // is what left the synthesis with empty briefs and made it emit filler.
+        // A scout runs a few web searches and writes a cited brief that feeds the
+        // synthesis — the foundation (and therefore the downstream personas) is
+        // only as rich as these briefs, so the budget is sized to allow real
+        // psychographic depth, not just headlines, while staying well below the
+        // 64k ceiling that drove phase-1 latency. Adaptive thinking is ON: it
+        // deepens the audience reasoning in the brief (the quality edge of the
+        // original research). Because thinking and the brief share the output
+        // budget, max_tokens is sized to fit BOTH — too small a cap lets thinking
+        // consume it all and return an empty brief.
         model: config.model,
-        max_tokens: 6000,
+        max_tokens: config.researchScoutMaxTokens,
         system,
         thinking: { type: "adaptive" },
         tools: [
@@ -347,10 +361,13 @@ export async function runResearch(
             role: "user",
             content:
               userText +
-              "\n\n---\nResearch ONLY this angle using web_search, then write a concise brief " +
+              "\n\n---\nResearch ONLY this angle using web_search, then write a focused brief " +
               "of concrete findings with sources (names or URLs):\n" +
               theme +
-              "\nPrefer real, current sources. Output the brief as plain text — no JSON.",
+              "\nGo deep, not broad: 8-12 specific bullet points (one or two sentences each) " +
+              "with real detail — named segments, motivations, beliefs, objections, conversion " +
+              "triggers, and concrete numbers where available. Prefer real, current sources. " +
+              "Output the brief as plain text — no JSON.",
           },
         ],
       } as unknown as Anthropic.MessageCreateParamsNonStreaming;
@@ -375,25 +392,35 @@ export async function runResearch(
 
   /* ---- Stage 2: synthesis via a forced structured tool ----
      The submit_foundation tool's strict schema enforces the output shape, so
-     the model can't emit prose, markdown, or truncated/unparseable JSON. The
-     prompt only describes the task; the schema does the formatting. max_tokens
-     is sized for the full foundation (8-12 archetypes + several string arrays). */
+     the model can't emit prose, markdown, or truncated/unparseable JSON. A real
+     foundation (10-14 rich archetypes + a few short arrays) is only ~3-4k
+     tokens, so researchSynthesisMaxTokens (12k) is generous headroom, NOT a
+     content cap — it exists purely so a degenerate runaway can't fill the
+     model's full 64k ceiling and truncate mid-JSON (then retry the whole
+     budget), which is what made this step take minutes. Content richness is
+     governed by the prompt, not the token ceiling: we ask for many distinct,
+     behaviorally-described archetypes because the personas generated downstream
+     are only as good as this foundation. */
   const synthInstruction =
     "\n\nRESEARCH BRIEFS (synthesize these into the foundation; cite sources where relevant):\n" +
     briefs +
     "\n\n---\nSynthesize the briefs into the audience foundation and submit it with the " +
-    "submit_foundation tool. Produce 8 to 12 personaArchetypes covering distinct audience " +
-    "segments. Ground them in the briefs where available; where the briefs are thin, " +
-    "infer realistic segments directly from the CONTENT and goal above (lower the " +
-    "confidence level accordingly). Populate researchSummary and questionsToAskPersonas " +
-    "with real, specific values. NEVER emit filler such as 'placeholder', 'TBD', or " +
-    "'N/A' — every field must carry real content. Do NOT include personas.";
+    "submit_foundation tool. Produce 10 to 14 personaArchetypes covering distinct audience " +
+    "segments — maximize meaningful variety (by motivation, life-stage, buying behavior, and " +
+    "objection), not overlapping restatements of the same persona. For each archetype, make " +
+    "whyRelevant a rich, behavioral description (2-4 sentences covering motivations, beliefs, " +
+    "and what would convert or lose them) and audienceRole a sharp strategic label. Ground " +
+    "them in the briefs where available; where the briefs are thin, infer realistic segments " +
+    "directly from the CONTENT and goal above (lower the confidence level accordingly). " +
+    "Populate researchSummary (6-8 specific items per array, one or two sentences each) and " +
+    "questionsToAskPersonas (5-6 questions per list). NEVER emit filler such as 'placeholder', " +
+    "'TBD', or 'N/A' — every field must carry real content. Do NOT include personas.";
 
   const synth = await runStructuredTool(
     {
       system,
       userText: userText + synthInstruction,
-      maxTokens: 16000,
+      maxTokens: config.researchSynthesisMaxTokens,
       toolName: "submit_foundation",
       toolDescription:
         "Submit the synthesized audience research foundation: research summary, persona " +
@@ -432,7 +459,7 @@ export async function runPersonaBatch(
     {
       system,
       userText,
-      maxTokens: 16000,
+      maxTokens: config.maxOutputTokens,
       toolName: "submit_personas",
       toolDescription:
         "Submit the generated personas grounded in the research foundation.",
@@ -469,7 +496,7 @@ export async function runReport(
     {
       system,
       userText,
-      maxTokens: 8000,
+      maxTokens: config.maxOutputTokens,
       toolName: "submit_report",
       toolDescription:
         "Submit the audience-insights report: overall goal-achievement score, " +
