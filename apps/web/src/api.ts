@@ -48,7 +48,8 @@ async function apiFetch(input: RequestInfo, init?: RequestInit): Promise<Respons
 
 export async function startGenerate(
   payload: GenerateRequest,
-  files?: GenerateFiles
+  files?: GenerateFiles,
+  signal?: AbortSignal
 ): Promise<string> {
   const hasFiles =
     !!files && (files.content.length > 0 || files.historicalData.length > 0);
@@ -76,7 +77,7 @@ export async function startGenerate(
     };
   }
 
-  const res = await apiFetch("/api/generate", init);
+  const res = await apiFetch("/api/generate", { ...init, signal });
 
   if (!res.ok) throw new Error(await parseError(res));
 

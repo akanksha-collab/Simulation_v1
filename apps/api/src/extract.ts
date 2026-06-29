@@ -7,7 +7,7 @@ import { config } from "./config.js";
 import { logger } from "./logger.js";
 import type { GenerateRequest } from "./schemas.js";
 import type { Usage } from "./anthropic.js";
-import { describeMedia } from "./gemini.js";
+import { describeMedia, ConfigError } from "./gemini.js";
 
 /**
  * Phase 0: turn every attachment into text BEFORE the rest of the pipeline runs.
@@ -232,6 +232,16 @@ export async function runExtraction(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         log(`failed to extract ${file.originalName}: ${message}`);
+        // Config/infrastructure failures (e.g. a missing Gemini key) and aborts
+        // are not attachment-specific and can't be fixed by re-reading the file.
+        // Let them fail the job instead of fabricating user source material.
+        if (
+          err instanceof ConfigError ||
+          signal?.aborted ||
+          (err as { name?: string })?.name === "AbortError"
+        ) {
+          throw err;
+        }
         return {
           file,
           text: `[Attachment "${file.originalName}" could not be read: ${message}]`,

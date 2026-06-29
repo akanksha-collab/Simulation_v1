@@ -27,7 +27,11 @@ export default function App() {
   // Bumped after each save so the sidebar History list refetches.
   const [historyKey, setHistoryKey] = useState(0);
   // The in-flight run: its job id and an AbortController to stop awaiting it.
-  const jobRef = useRef<{ id: string; controller: AbortController } | null>(null);
+  // `id` is null while the initial POST (upload) is still in flight — the server
+  // hasn't assigned a job id yet, but the controller can already abort it.
+  const jobRef = useRef<{ id: string | null; controller: AbortController } | null>(
+    null
+  );
 
   useEffect(() => {
     getAuthStatus()
@@ -56,8 +60,14 @@ export default function App() {
     const hasFiles = files.content.length > 0 || files.historicalData.length > 0;
     setHasAttachments(hasFiles);
     const controller = new AbortController();
+    // Register the controller before awaiting so Stop can abort the upload POST,
+    // not just the SSE stream that follows it.
+    jobRef.current = { id: null, controller };
     try {
-      const jobId = await startGenerate(payload, files);
+      const jobId = await startGenerate(payload, files, controller.signal);
+      // The user may have stopped/reset (or opened a saved run) during upload;
+      // if this controller is no longer the active one, abandon this run.
+      if (jobRef.current?.controller !== controller) return;
       jobRef.current = { id: jobId, controller };
       const res = await streamGenerate(jobId, controller.signal, (line) =>
         setLogs((prev) => [...prev, line])
@@ -84,10 +94,14 @@ export default function App() {
     // Stop awaiting the stream, then tell the server to discard the run so none
     // of its data is persisted.
     job.controller.abort();
-    try {
-      await cancelGenerate(job.id);
-    } catch {
-      /* best-effort: the job may have already finished */
+    // No server-side job id yet (still uploading) means there's nothing for the
+    // server to cancel — aborting the POST above is enough.
+    if (job.id) {
+      try {
+        await cancelGenerate(job.id);
+      } catch {
+        /* best-effort: the job may have already finished */
+      }
     }
     jobRef.current = null;
     setStopping(false);

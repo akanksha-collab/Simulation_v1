@@ -99,7 +99,9 @@ function isAllowedUpload(mime: string): boolean {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
     "application/vnd.ms-excel", // .xls
-    "application/msword", // .doc (best-effort)
+    // .doc (application/msword) is intentionally omitted: there's no real binary
+    // .doc extractor in extract.ts, so it would fall back to a garbage UTF-8
+    // read. Add a conversion path there before re-allowing it.
   ].includes(mime);
 }
 

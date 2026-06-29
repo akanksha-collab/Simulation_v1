@@ -33,9 +33,21 @@ const INLINE_MAX_BYTES = 15 * 1024 * 1024;
 
 let client: GoogleGenAI | undefined;
 
+/**
+ * Non-recoverable configuration/infrastructure failure (e.g. a missing API
+ * key). Re-uploading the attachment can't fix it, so callers should let it fail
+ * the job rather than masking it as unreadable attachment text.
+ */
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
 export function assertGeminiConfigured(): void {
   if (!config.geminiApiKey) {
-    throw new Error(
+    throw new ConfigError(
       "Missing GEMINI_API_KEY (or GOOGLE_API_KEY) — required to describe " +
         "image/video attachments (and scanned PDFs) in Phase 0."
     );

@@ -13,6 +13,22 @@ function optional(name: string, fallback: string): string {
   return v && v.trim() !== "" ? v.trim() : fallback;
 }
 
+/**
+ * Parse an env var as a finite, positive number, falling back to `fallback`
+ * when unset. Fails fast on non-numeric or out-of-range input so a typo can't
+ * silently become NaN and propagate into Multer limits or concurrency pools.
+ */
+function positiveNumber(name: string, fallback: string): number {
+  const raw = optional(name, fallback);
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(
+      `Invalid environment variable ${name}="${raw}": expected a finite positive number`
+    );
+  }
+  return n;
+}
+
 export const config = {
   anthropicApiKey: required("ANTHROPIC_API_KEY"),
   model: "claude-sonnet-4-6",
@@ -39,10 +55,10 @@ export const config = {
     process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || "",
   geminiModel: optional("GEMINI_MODEL", "gemini-2.5-flash"),
   // Per-file size cap and max attachments accepted by /api/generate.
-  mediaMaxFileMb: Number(optional("MEDIA_MAX_FILE_MB", "100")),
-  mediaMaxFiles: Number(optional("MEDIA_MAX_FILES", "10")),
+  mediaMaxFileMb: positiveNumber("MEDIA_MAX_FILE_MB", "100"),
+  mediaMaxFiles: positiveNumber("MEDIA_MAX_FILES", "10"),
   // Max in-flight extraction calls.
-  extractConcurrency: Number(optional("EXTRACT_CONCURRENCY", "4")),
+  extractConcurrency: positiveNumber("EXTRACT_CONCURRENCY", "4"),
 
   langfuse: {
     publicKey: process.env.LANGFUSE_PUBLIC_KEY?.trim() ?? "",
