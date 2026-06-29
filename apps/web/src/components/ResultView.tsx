@@ -40,7 +40,7 @@ export function ResultView({ data, request, onReset, logs = [] }: Props) {
   return (
     <div className="result">
       <div className="result-toolbar">
-        <button className="btn btn-ghost" onClick={onReset}>
+        <button className="btn btn-primary" onClick={onReset}>
           &larr; New research
         </button>
 
