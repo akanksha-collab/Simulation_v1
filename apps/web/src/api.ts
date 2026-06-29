@@ -1,5 +1,6 @@
 import type {
   GenerateRequest,
+  GenerateFiles,
   GenerateResponse,
   RunListItem,
   SavedRun,
@@ -46,13 +47,36 @@ async function apiFetch(input: RequestInfo, init?: RequestInit): Promise<Respons
 }
 
 export async function startGenerate(
-  payload: GenerateRequest
+  payload: GenerateRequest,
+  files?: GenerateFiles
 ): Promise<string> {
-  const res = await apiFetch("/api/generate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const hasFiles =
+    !!files && (files.content.length > 0 || files.historicalData.length > 0);
+
+  // With attachments we must send multipart/form-data so the file bytes ride
+  // along; without them, keep the simpler JSON path. Note: when sending
+  // FormData we do NOT set Content-Type — the browser adds the multipart
+  // boundary itself.
+  let init: RequestInit;
+  if (hasFiles) {
+    const form = new FormData();
+    form.set("content", payload.content);
+    form.set("userGoal", payload.userGoal);
+    form.set("audienceQuestions", payload.audienceQuestions);
+    form.set("historicalData", payload.historicalData ?? "");
+    form.set("additionalInstructions", payload.additionalInstructions ?? "");
+    for (const f of files!.content) form.append("contentFiles", f);
+    for (const f of files!.historicalData) form.append("historicalFiles", f);
+    init = { method: "POST", body: form };
+  } else {
+    init = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    };
+  }
+
+  const res = await apiFetch("/api/generate", init);
 
   if (!res.ok) throw new Error(await parseError(res));
 

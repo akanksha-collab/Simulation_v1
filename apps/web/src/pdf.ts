@@ -334,6 +334,8 @@ function questionGroup(d: Doc, label: string, items: string[]) {
 /** Distinct model names across the stages that ran. */
 function modelList(data: GenerateResponse): string {
   const models = [
+    // "local" means documents were parsed in code (no model) — skip it.
+    data.extraction?.meta.model === "local" ? undefined : data.extraction?.meta.model,
     data.meta.model,
     data.simulation?.meta.model,
     data.report?.meta.model,

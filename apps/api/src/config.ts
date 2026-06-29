@@ -29,6 +29,21 @@ export const config = {
   // Max in-flight simulation calls ("parallelise according to model limit").
   simulateConcurrency: Number(optional("SIMULATE_CONCURRENCY", "8")),
 
+  // Phase 0 (media → text extraction). Documents (PDF/DOCX/CSV/XLSX/TXT) are
+  // parsed locally with no LLM call; only images and video (and scanned,
+  // text-less PDFs) are sent to Gemini, which is the one model here that reads
+  // image AND video. The key is optional at boot — extractMedia asserts it only
+  // when an image/video actually needs describing, so document-only runs work
+  // without it.
+  geminiApiKey:
+    process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || "",
+  geminiModel: optional("GEMINI_MODEL", "gemini-2.5-flash"),
+  // Per-file size cap and max attachments accepted by /api/generate.
+  mediaMaxFileMb: Number(optional("MEDIA_MAX_FILE_MB", "100")),
+  mediaMaxFiles: Number(optional("MEDIA_MAX_FILES", "10")),
+  // Max in-flight extraction calls.
+  extractConcurrency: Number(optional("EXTRACT_CONCURRENCY", "4")),
+
   langfuse: {
     publicKey: process.env.LANGFUSE_PUBLIC_KEY?.trim() ?? "",
     secretKey: process.env.LANGFUSE_SECRET_KEY?.trim() ?? "",

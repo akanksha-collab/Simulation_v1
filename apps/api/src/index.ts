@@ -1,8 +1,13 @@
 // Must be first: registers the OpenTelemetry tracer before any spans are created.
 import { flushTraces } from "./instrumentation.js";
 
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { rm } from "node:fs/promises";
 import express from "express";
 import cors from "cors";
+import multer from "multer";
 import { pinoHttp } from "pino-http";
 import { config } from "./config.js";
 import { logger } from "./logger.js";
@@ -14,6 +19,12 @@ import {
 } from "./schemas.js";
 import { isAuthEnabled, issueToken, requireAuth } from "./auth.js";
 import { generatePersonas } from "./generate.js";
+import {
+  runExtraction,
+  type Attachment,
+  type AttachmentField,
+  type ExtractPayload,
+} from "./extract.js";
 import { simulate } from "./simulate.js";
 import { generateReport } from "./report.js";
 import { connectDb } from "./db.js";
@@ -71,10 +82,101 @@ app.post("/api/auth/login", (req, res) => {
 
 app.use(requireAuth);
 
+/* ------------------------------ File uploads ------------------------------ */
+// /api/generate accepts optional file attachments (Phase 0 turns them into
+// text). Files are streamed to a temp dir on disk — video can be large, so we
+// avoid memory storage — and removed after the job finishes.
+const UPLOAD_DIR = path.join(os.tmpdir(), "simulation-uploads");
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+// Accept images, video, PDFs, common docs/spreadsheets, and plain text.
+function isAllowedUpload(mime: string): boolean {
+  if (mime.startsWith("image/") || mime.startsWith("video/")) return true;
+  if (mime.startsWith("text/")) return true;
+  return [
+    "application/pdf",
+    "application/json",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
+    "application/vnd.ms-excel", // .xls
+    "application/msword", // .doc (best-effort)
+  ].includes(mime);
+}
+
+const upload = multer({
+  dest: UPLOAD_DIR,
+  limits: {
+    fileSize: config.mediaMaxFileMb * 1024 * 1024,
+    files: config.mediaMaxFiles * 2, // across both fields
+  },
+  fileFilter: (_req, file, cb) => {
+    if (isAllowedUpload(file.mimetype)) cb(null, true);
+    else cb(new Error(`Unsupported file type: ${file.mimetype} (${file.originalname})`));
+  },
+});
+
+// "+" attach lives on the Content and Historical-data fields only.
+const uploadFields = upload.fields([
+  { name: "contentFiles", maxCount: config.mediaMaxFiles },
+  { name: "historicalFiles", maxCount: config.mediaMaxFiles },
+]);
+
+/** Run the multer middleware as a promise so we can catch upload errors. */
+function runUpload(req: express.Request, res: express.Response): Promise<void> {
+  return new Promise((resolve, reject) => {
+    uploadFields(req, res, (err: unknown) => (err ? reject(err) : resolve()));
+  });
+}
+
+/** Map multer's per-field files to flat Attachment descriptors. */
+function collectAttachments(req: express.Request): Attachment[] {
+  const groups = req.files as
+    | Record<string, Express.Multer.File[]>
+    | undefined;
+  if (!groups) return [];
+  const out: Attachment[] = [];
+  const add = (file: Express.Multer.File, field: AttachmentField) =>
+    out.push({
+      path: file.path,
+      mimeType: file.mimetype,
+      originalName: file.originalname,
+      sizeBytes: file.size,
+      field,
+    });
+  for (const f of groups.contentFiles ?? []) add(f, "content");
+  for (const f of groups.historicalFiles ?? []) add(f, "historicalData");
+  return out;
+}
+
+/** Best-effort removal of uploaded temp files. */
+async function cleanupAttachments(attachments: Attachment[]): Promise<void> {
+  await Promise.all(
+    attachments.map((a) =>
+      rm(a.path, { force: true }).catch((err) =>
+        logger.warn({ err }, `[server] failed to remove temp upload ${a.path}`)
+      )
+    )
+  );
+}
+
 app.post("/api/generate", async (req, res) => {
+  let attachments: Attachment[] = [];
+  try {
+    await runUpload(req, res);
+    attachments = collectAttachments(req);
+  } catch (err) {
+    // multer may have written some files to disk before the rejecting one —
+    // clean up whatever it accepted so nothing leaks on a 400.
+    await cleanupAttachments(collectAttachments(req));
+    return res.status(400).json({
+      error: "Invalid upload",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
 
   const parsed = generateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
+    await cleanupAttachments(attachments);
     return res.status(400).json({
       error: "Invalid request",
       details: parsed.error.issues.map((i) => ({
@@ -84,13 +186,28 @@ app.post("/api/generate", async (req, res) => {
     });
   }
 
+  // Content may come as typed text OR as an attached file (Phase 0 turns the
+  // file into text) — require at least one of the two.
+  const hasContentText = parsed.data.content.trim().length > 0;
+  const hasContentFile = attachments.some((a) => a.field === "content");
+  if (!hasContentText && !hasContentFile) {
+    await cleanupAttachments(attachments);
+    return res.status(400).json({
+      error: "Invalid request",
+      message: "Provide content text or attach a file to the Content field.",
+    });
+  }
+
   // Start the 6–15 minute pipeline in the BACKGROUND and return immediately. The
   // client streams the result over GET /api/generate/:id/events (SSE), so no
   // request is ever held open long enough for a proxy to 504 it.
   const jobId = createJob();
-  logger.info(`[server] POST /api/generate received — job ${jobId} started`);
+  logger.info(
+    `[server] POST /api/generate received — job ${jobId} started ` +
+      `(${attachments.length} attachment(s))`
+  );
   res.status(202).json({ jobId });
-  void runGenerateJob(jobId, parsed.data);
+  void runGenerateJob(jobId, parsed.data, attachments);
 });
 
 // Stream a job's outcome to the browser. Resolves with a `done` event carrying
@@ -121,7 +238,11 @@ app.post("/api/generate/:id/cancel", (req, res) => {
 });
 
 /** Runs the full pipeline for a job, then resolves it via the job registry. */
-async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<void> {
+async function runGenerateJob(
+  jobId: string,
+  data: GenerateRequest,
+  attachments: Attachment[] = []
+): Promise<void> {
   const signal = getJobSignal(jobId);
   // Mirror terminal milestone logs to the job's SSE stream so the browser's
   // live log panel sees them alongside the per-stage [generate/simulate/report]
@@ -131,7 +252,20 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
     publishLog(jobId, line);
   };
   try {
-    const { result, meta } = await generatePersonas(data, signal, (l) =>
+    // Phase 0: turn any attachments into text and merge into the input fields.
+    // The enriched request flows through every downstream phase (including the
+    // text-only gpt-oss simulation), so media is "seen" everywhere as text.
+    let effective = data;
+    let extraction: ExtractPayload | null = null;
+    if (attachments.length > 0) {
+      const ex = await runExtraction(data, attachments, signal, (l) =>
+        publishLog(jobId, l)
+      );
+      effective = ex.req;
+      extraction = { meta: ex.meta };
+    }
+
+    const { result, meta } = await generatePersonas(effective, signal, (l) =>
       publishLog(jobId, l)
     );
 
@@ -147,7 +281,7 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
     try {
       simulation = await simulate(
         {
-          content: data.content,
+          content: effective.content,
           personas: result.personas,
           questions: result.questionsToAskPersonas,
         },
@@ -176,10 +310,10 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
       try {
         report = await generateReport(
           {
-            content: data.content,
-            userGoal: data.userGoal,
-            audienceQuestions: data.audienceQuestions,
-            historicalData: data.historicalData,
+            content: effective.content,
+            userGoal: effective.userGoal,
+            audienceQuestions: effective.audienceQuestions,
+            historicalData: effective.historicalData,
             researchSummary: result.researchSummary,
             responses: simulation.result.responses,
           },
@@ -213,6 +347,7 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
         request: data,
         result,
         meta,
+        extraction,
         simulation: simulation ?? null,
         simulationError,
         report: report ?? null,
@@ -228,6 +363,7 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
       id,
       result,
       meta,
+      extraction,
       simulation: simulation ?? null,
       simulationError,
       report: report ?? null,
@@ -245,6 +381,9 @@ async function runGenerateJob(jobId: string, data: GenerateRequest): Promise<voi
     }
   } finally {
     await flushTraces();
+    // Remove uploaded temp files regardless of how the job ended (success,
+    // failure, or cancel).
+    if (attachments.length > 0) await cleanupAttachments(attachments);
   }
 }
 

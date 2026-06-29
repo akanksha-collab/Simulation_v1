@@ -4,6 +4,7 @@ import type { GenerateRequest, PersonaResult } from "./schemas.js";
 import type { generatePersonas } from "./generate.js";
 import type { simulate } from "./simulate.js";
 import type { generateReport } from "./report.js";
+import type { ExtractPayload } from "./extract.js";
 
 type GenerateMeta = Awaited<ReturnType<typeof generatePersonas>>["meta"];
 type SimulationPayload = Awaited<ReturnType<typeof simulate>>;
@@ -26,6 +27,8 @@ export interface RunDocument {
   request: GenerateRequest;
   result: PersonaResult;
   meta: GenerateMeta;
+  /** Phase 0 media → text extraction (null when no files were attached). */
+  extraction?: ExtractPayload | null;
   simulation: SimulationPayload | null;
   simulationError?: string;
   report: ReportPayload | null;
@@ -50,11 +53,13 @@ function preview(text: string | undefined, max = 120): string {
 
 function totalCost(doc: {
   meta: GenerateMeta;
+  extraction?: ExtractPayload | null;
   simulation: SimulationPayload | null;
   report: ReportPayload | null;
 }): number {
   return (
     (doc.meta.costUsd ?? 0) +
+    (doc.extraction?.meta.costUsd ?? 0) +
     (doc.simulation?.meta.costUsd ?? 0) +
     (doc.report?.meta.costUsd ?? 0)
   );

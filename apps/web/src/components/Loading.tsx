@@ -8,7 +8,15 @@ import { useEffect, useRef, useState } from "react";
  * elapsed time, not server events. `until` values are cumulative seconds, tuned to
  * a typical ~8 min run (research ~3min, personas ~3.5min, sim ~40s, report ~70s).
  */
-const PHASES = [
+// Prepended only when the run has file attachments (Phase 0). Extraction time
+// is small relative to the rest, so the downstream `until` marks still hold.
+const EXTRACTION_PHASE = {
+  label: "Extracting attachments",
+  until: 25,
+  sub: "Reading images, video & documents into text",
+} as const;
+
+const BASE_PHASES = [
   {
     label: "Researching the audience",
     until: 180,
@@ -31,8 +39,6 @@ const PHASES = [
   },
 ] as const;
 
-const EST_TOTAL = PHASES[PHASES.length - 1].until;
-
 interface Props {
   /** Stop the run, discard its data, and return to the input form. */
   onStop?: () => void;
@@ -40,9 +46,13 @@ interface Props {
   stopping?: boolean;
   /** Live server progress lines, streamed over SSE. */
   logs?: string[];
+  /** True when the run has file attachments — adds the extraction phase. */
+  hasAttachments?: boolean;
 }
 
-export function Loading({ onStop, stopping, logs = [] }: Props) {
+export function Loading({ onStop, stopping, logs = [], hasAttachments = false }: Props) {
+  const PHASES = hasAttachments ? [EXTRACTION_PHASE, ...BASE_PHASES] : BASE_PHASES;
+  const EST_TOTAL = PHASES[PHASES.length - 1].until;
   const [elapsed, setElapsed] = useState(0);
   const [showLogs, setShowLogs] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);

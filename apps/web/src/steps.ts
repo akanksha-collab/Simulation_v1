@@ -2,7 +2,7 @@ import type { GenerateResponse } from "./types";
 
 /** Cost/time stats for a single pipeline stage. */
 export interface StepStat {
-  key: "generation" | "simulation" | "report";
+  key: "extraction" | "generation" | "simulation" | "report";
   label: string;
   /** USD cost for the stage (0 when the stage did not run). */
   costUsd: number;
@@ -25,6 +25,14 @@ export interface StepSummary {
  */
 export function summarizeSteps(data: GenerateResponse): StepSummary {
   const steps: StepStat[] = [
+    {
+      key: "extraction",
+      label: "Extraction (media → text)",
+      costUsd: data.extraction?.meta.costUsd ?? 0,
+      elapsedMs: data.extraction?.meta.elapsedMs ?? 0,
+      // Only shown when files were actually attached.
+      present: Boolean(data.extraction),
+    },
     {
       key: "generation",
       label: "Generation (research + personas)",

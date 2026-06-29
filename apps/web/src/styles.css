@@ -381,6 +381,8 @@ body {
 .field-label {
   font-weight: 600;
   font-size: 14px;
+  display: flex;
+  align-items: center;
 }
 .req {
   color: var(--accent);
@@ -389,6 +391,66 @@ body {
 .field-hint {
   color: var(--muted);
   font-size: 12.5px;
+}
+
+/* "+" attach control + file chips (Content & Historical-data fields). */
+.attach-btn {
+  margin-left: auto;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--text);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+.attach-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.attach-input {
+  display: none;
+}
+.attach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  background: var(--accent-ring, #eef);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 3px 6px 3px 10px;
+  font-size: 12px;
+}
+.chip-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip-size {
+  color: var(--muted);
+  font-size: 11px;
+}
+.chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.chip-remove:hover {
+  color: var(--accent);
 }
 textarea {
   width: 100%;

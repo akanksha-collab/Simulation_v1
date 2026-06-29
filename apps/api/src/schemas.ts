@@ -3,7 +3,9 @@ import { z } from "zod";
 /* ----------------------------- Request ----------------------------- */
 
 export const generateRequestSchema = z.object({
-  content: z.string().min(1, "content is required"),
+  // Optional here because content may be supplied as a file attachment instead
+  // of typed text — the /api/generate route enforces "text OR a content file".
+  content: z.string().optional().default(""),
   userGoal: z.string().min(1, "userGoal is required"),
   audienceQuestions: z.string().min(1, "audienceQuestions is required"),
   historicalData: z.string().optional().default(""),

@@ -62,12 +62,16 @@ export function ResultView({ data, request, onReset, logs = [] }: Props) {
                 prompt: {meta.promptSource}
               </span>
               <span className="pill">{meta.searches} web searches</span>
-              {steps.map((s) => (
-                <span key={s.key} className="pill" title={s.label}>
-                  {s.label.split(" ")[0]}:{" "}
-                  {s.present ? `${fmtUsd(s.costUsd)} · ${fmtSecs(s.elapsedMs)}` : "—"}
-                </span>
-              ))}
+              {steps
+                // Extraction only ran if files were attached — hide it otherwise
+                // rather than showing a noisy "Extraction: —" on text-only runs.
+                .filter((s) => s.present || s.key !== "extraction")
+                .map((s) => (
+                  <span key={s.key} className="pill" title={s.label}>
+                    {s.label.split(" ")[0]}:{" "}
+                    {s.present ? `${fmtUsd(s.costUsd)} · ${fmtSecs(s.elapsedMs)}` : "—"}
+                  </span>
+                ))}
               <span className="pill pill-langfuse">
                 Total: {fmtUsd(totalCostUsd)} · {fmtSecs(totalElapsedMs)}
               </span>

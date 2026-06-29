@@ -70,6 +70,20 @@ export interface GenerateMeta {
   batches: number;
 }
 
+export interface ExtractMeta {
+  /** Gemini model used, or "local" when every file was parsed in code. */
+  model: string;
+  usage: { input: number; output: number };
+  costUsd: number;
+  elapsedMs: number;
+  fileCount: number;
+  files: { name: string; type: string; method: "code" | "gemini" }[];
+}
+
+export interface ExtractPayload {
+  meta: ExtractMeta;
+}
+
 export interface SimulationAnswerItem {
   question: string;
   answer: string;
@@ -161,6 +175,8 @@ export interface GenerateResponse {
   id?: string;
   result: PersonaResult;
   meta: GenerateMeta;
+  /** Phase 0 media → text extraction (null/absent when no files were attached). */
+  extraction?: ExtractPayload | null;
   /** Auto-run persona simulation (null if it could not run). */
   simulation?: SimulationPayload | null;
   /** Set when the auto-run simulation failed; personas still returned. */
@@ -179,6 +195,12 @@ export interface GenerateRequest {
   audienceQuestions: string;
   historicalData?: string;
   additionalInstructions?: string;
+}
+
+/** Files attached to the Content and Historical-data fields (Phase 0 input). */
+export interface GenerateFiles {
+  content: File[];
+  historicalData: File[];
 }
 
 /** Denormalized fields shown in the History list (matches backend RunSummary). */

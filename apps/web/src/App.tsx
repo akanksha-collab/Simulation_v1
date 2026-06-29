@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { startGenerate, streamGenerate, getRun, cancelGenerate ,setUnauthorizedHandler} from "./api";
 import { getAuthStatus, getAuthToken } from "./auth";
-import type { GenerateRequest, GenerateResponse } from "./types";
+import type { GenerateRequest, GenerateFiles, GenerateResponse } from "./types";
 import { InputForm } from "./components/InputForm";
 import { ResultView } from "./components/ResultView";
 import { HistoryList } from "./components/HistoryList";
@@ -22,6 +22,8 @@ export default function App() {
   const [request, setRequest] = useState<GenerateRequest | null>(null);
   // Live server progress logs for the in-flight run (shown behind the ⓘ button).
   const [logs, setLogs] = useState<string[]>([]);
+  // Whether the in-flight run has file attachments (adds the extraction phase).
+  const [hasAttachments, setHasAttachments] = useState(false);
   // Bumped after each save so the sidebar History list refetches.
   const [historyKey, setHistoryKey] = useState(0);
   // The in-flight run: its job id and an AbortController to stop awaiting it.
@@ -45,15 +47,17 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  async function handleSubmit(payload: GenerateRequest) {
+  async function handleSubmit(payload: GenerateRequest, files: GenerateFiles) {
     setLoading(true);
     setError(null);
     setData(null);
     setRequest(payload);
     setLogs([]);
+    const hasFiles = files.content.length > 0 || files.historicalData.length > 0;
+    setHasAttachments(hasFiles);
     const controller = new AbortController();
     try {
-      const jobId = await startGenerate(payload);
+      const jobId = await startGenerate(payload, files);
       jobRef.current = { id: jobId, controller };
       const res = await streamGenerate(jobId, controller.signal, (line) =>
         setLogs((prev) => [...prev, line])
@@ -157,7 +161,14 @@ export default function App() {
         </aside>
 
         <main className="app">
-          {loading && <Loading onStop={handleStop} stopping={stopping} logs={logs} />}
+          {loading && (
+            <Loading
+              onStop={handleStop}
+              stopping={stopping}
+              logs={logs}
+              hasAttachments={hasAttachments}
+            />
+          )}
           {opening && (
             <section className="card opening-card" aria-live="polite" aria-busy="true">
               <span className="spinner" aria-hidden="true" />
